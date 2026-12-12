@@ -4,6 +4,7 @@
 
 **A 100% free, zero-backend, audiophile-grade Android music player built with Kotlin, Jetpack Compose, Liquid Glass UI, Media3, and on-device DSP.**
 
+[![Android CI](https://github.com/purshottamrakesh/FreeWave/actions/workflows/android-ci.yml/badge.svg)](https://github.com/purshottamrakesh/FreeWave/actions/workflows/android-ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 ![Min SDK](https://img.shields.io/badge/Min%20SDK-28%20(Android%209)-3DDC84?logo=android&logoColor=white)
 ![Target SDK](https://img.shields.io/badge/Target%20SDK-36%20(Android%2016)-3DDC84?logo=android&logoColor=white)
