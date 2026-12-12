@@ -1,6 +1,14 @@
 package com.freewave.app.ui.navigation
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -8,44 +16,87 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.freewave.app.data.local.entity.TrackEntity
+import com.freewave.app.playback.PlaybackTrack
+import com.freewave.app.playback.PlaybackUiState
+import com.freewave.app.playback.RepeatMode
+import com.freewave.app.ui.playback.CacheStats
+import com.freewave.app.ui.playback.PlaybackViewModel
 import com.freewave.app.ui.theme.FreeWaveTheme
 import com.freewave.app.ui.theme.liquidGlass
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import java.util.Locale
 
 sealed class TopRoute(
     val route: String,
@@ -66,18 +117,92 @@ private val topRoutes = listOf(
 )
 
 @Composable
-fun FreeWaveShell() {
+fun FreeWaveShell(
+    viewModel: PlaybackViewModel = hiltViewModel(),
+) {
+    val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+    val localTracks by viewModel.localTracks.collectAsStateWithLifecycle()
+    val cacheStats by viewModel.cacheStats.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { }
+
+    val audioPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            viewModel.importAndPlayLocalFiles(uris)
+        }
+    }
+
+    FreeWaveShellContent(
+        playbackState = playbackState,
+        localTracks = localTracks,
+        cacheStats = cacheStats,
+        onPickLocalAudio = { audioPickerLauncher.launch(arrayOf("audio/*")) },
+        onPlayLocalAt = viewModel::playLocalLibrary,
+        onPlayNext = viewModel::playNext,
+        onAddToQueue = viewModel::addToQueue,
+        onTogglePlayPause = viewModel::togglePlayPause,
+        onSkipNext = viewModel::skipToNext,
+        onSkipPrevious = viewModel::skipToPrevious,
+        onSeekTo = viewModel::seekTo,
+        onToggleShuffle = viewModel::toggleShuffle,
+        onCycleRepeat = viewModel::cycleRepeatMode,
+        onSkipToQueueIndex = viewModel::skipToQueueIndex,
+        onRemoveFromQueue = viewModel::removeFromQueue,
+        onStartSleepTimer = viewModel::startSleepTimer,
+        onCancelSleepTimer = viewModel::cancelSleepTimer,
+        onClearStreamCache = viewModel::clearStreamCache,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FreeWaveShellContent(
+    playbackState: PlaybackUiState,
+    localTracks: List<TrackEntity>,
+    cacheStats: CacheStats,
+    onPickLocalAudio: () -> Unit,
+    onPlayLocalAt: (Int) -> Unit,
+    onPlayNext: (TrackEntity) -> Unit,
+    onAddToQueue: (TrackEntity) -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onSkipToQueueIndex: (Int) -> Unit,
+    onRemoveFromQueue: (Int) -> Unit,
+    onStartSleepTimer: (Int) -> Unit,
+    onCancelSleepTimer: () -> Unit,
+    onClearStreamCache: () -> Unit,
+) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
     val hazeState = rememberHazeState()
+    var showPlayerSheet by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             Column {
                 MiniPlayerBar(
+                    playbackState = playbackState,
                     hazeState = hazeState,
+                    onClick = { showPlayerSheet = true },
+                    onTogglePlayPause = onTogglePlayPause,
+                    onSkipNext = onSkipNext,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -125,16 +250,235 @@ fun FreeWaveShell() {
                 modifier = Modifier.fillMaxSize(),
             ) {
                 composable(TopRoute.Home.route) {
-                    PlaceholderScreen("Home Feed (YTM + Quick Picks)", innerPadding)
+                    PlaceholderScreen("Home Feed (YTM + Quick Picks — Chunk 5)", innerPadding)
                 }
                 composable(TopRoute.Search.route) {
-                    PlaceholderScreen("Search YouTube Music & Local", innerPadding)
+                    PlaceholderScreen("Search YouTube Music & Local — Chunk 5", innerPadding)
                 }
                 composable(TopRoute.Library.route) {
-                    PlaceholderScreen("Library (YTM + Spotify + Local + Downloads)", innerPadding)
+                    LibraryScreen(
+                        localTracks = localTracks,
+                        contentPadding = innerPadding,
+                        onPickLocalAudio = onPickLocalAudio,
+                        onPlayLocalAt = onPlayLocalAt,
+                        onPlayNext = onPlayNext,
+                        onAddToQueue = onAddToQueue,
+                    )
                 }
                 composable(TopRoute.Settings.route) {
-                    PlaceholderScreen("Settings & Audio DSP", innerPadding)
+                    SettingsCacheScreen(
+                        cacheStats = cacheStats,
+                        contentPadding = innerPadding,
+                        onClearStreamCache = onClearStreamCache,
+                    )
+                }
+            }
+        }
+    }
+
+    if (showPlayerSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showPlayerSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            NowPlayingSheetContent(
+                playbackState = playbackState,
+                onTogglePlayPause = onTogglePlayPause,
+                onSkipNext = onSkipNext,
+                onSkipPrevious = onSkipPrevious,
+                onSeekTo = onSeekTo,
+                onToggleShuffle = onToggleShuffle,
+                onCycleRepeat = onCycleRepeat,
+                onSkipToQueueIndex = onSkipToQueueIndex,
+                onRemoveFromQueue = onRemoveFromQueue,
+                onStartSleepTimer = onStartSleepTimer,
+                onCancelSleepTimer = onCancelSleepTimer,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MiniPlayerBar(
+    playbackState: PlaybackUiState,
+    hazeState: HazeState,
+    onClick: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val current = playbackState.currentTrack
+    val progress = if (playbackState.durationMs > 0L) {
+        (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    Column(
+        modifier = modifier
+            .liquidGlass(
+                hazeState = hazeState,
+                cornerRadius = 18.dp,
+                useRefraction = true,
+            )
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = current?.title ?: "Nothing Playing",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (current != null) {
+                        val timerSuffix = playbackState.sleepTimerRemainingMs
+                            ?.let { " • Sleep ${formatDuration(it)}" }
+                            .orEmpty()
+                        "${current.artist}$timerSuffix"
+                    } else {
+                        "Pick local audio in Library • Media3 Ready"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            IconButton(onClick = onClick) {
+                Icon(Icons.Rounded.Equalizer, contentDescription = "Now Playing & Queue")
+            }
+            IconButton(onClick = onTogglePlayPause, enabled = current != null) {
+                Icon(
+                    imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+                )
+            }
+            IconButton(onClick = onSkipNext, enabled = playbackState.queue.size > 1) {
+                Icon(Icons.Rounded.SkipNext, contentDescription = "Next Track")
+            }
+        }
+        if (current != null) {
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = Color.Transparent,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LibraryScreen(
+    localTracks: List<TrackEntity>,
+    contentPadding: PaddingValues,
+    onPickLocalAudio: () -> Unit,
+    onPlayLocalAt: (Int) -> Unit,
+    onPlayNext: (TrackEntity) -> Unit,
+    onAddToQueue: (TrackEntity) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = contentPadding.calculateTopPadding() + 16.dp,
+            bottom = contentPadding.calculateBottomPadding() + 16.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Library",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "${localTracks.size} local track(s) imported",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+                    )
+                }
+                Button(onClick = onPickLocalAudio) {
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Pick Audio")
+                }
+            }
+        }
+
+        if (localTracks.isEmpty()) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Tap \"Pick Audio\" to load MP3, FLAC, M4A, or WAV files from your device and test background Media3 playback.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f),
+                    )
+                }
+            }
+        } else {
+            itemsIndexed(localTracks, key = { _, track -> track.id }) { index, track ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))
+                        .clickable { onPlayLocalAt(index) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AudioFile,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(32.dp),
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "${track.artist} • ${formatDuration(track.durationMs)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(onClick = { onPlayNext(track) }) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Play Next")
+                    }
+                    IconButton(onClick = { onAddToQueue(track) }) {
+                        Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Add to Queue")
+                    }
                 }
             }
         }
@@ -142,43 +486,230 @@ fun FreeWaveShell() {
 }
 
 @Composable
-private fun MiniPlayerBar(
-    hazeState: HazeState,
-    modifier: Modifier = Modifier,
+private fun SettingsCacheScreen(
+    cacheStats: CacheStats,
+    contentPadding: PaddingValues,
+    onClearStreamCache: () -> Unit,
 ) {
-    Row(
-        modifier = modifier
-            .liquidGlass(
-                hazeState = hazeState,
-                cornerRadius = 18.dp,
-                useRefraction = true,
-            )
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = contentPadding.calculateTopPadding() + 16.dp,
+                bottom = contentPadding.calculateBottomPadding() + 16.dp,
+            ),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Text(
+            text = "Storage & Playback",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = "Stream Cache (LRU): ${formatBytes(cacheStats.streamCacheBytes)}",
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        Text(
+            text = "Offline Downloads (Isolated): ${formatBytes(cacheStats.downloadCacheBytes)}",
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        OutlinedButton(onClick = onClearStreamCache) {
+            Text("Clear Stream Cache")
+        }
+        Text(
+            text = "15-Band EQ & Spatial DSP sheet arrives in Chunk 4.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+        )
+    }
+}
+
+@Composable
+private fun NowPlayingSheetContent(
+    playbackState: PlaybackUiState,
+    onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onSkipToQueueIndex: (Int) -> Unit,
+    onRemoveFromQueue: (Int) -> Unit,
+    onStartSleepTimer: (Int) -> Unit,
+    onCancelSleepTimer: () -> Unit,
+) {
+    val track = playbackState.currentTrack
+    val durationMs = playbackState.durationMs.coerceAtLeast(1L)
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    val sliderFraction = if (isDragging) {
+        dragFraction
+    } else {
+        (playbackState.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = track?.title ?: "Nothing Playing",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = track?.artist ?: "Pick audio in Library to begin",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        Slider(
+            value = sliderFraction,
+            onValueChange = {
+                isDragging = true
+                dragFraction = it
+            },
+            onValueChangeFinished = {
+                isDragging = false
+                onSeekTo((dragFraction * durationMs).toLong())
+            },
+            enabled = track != null && playbackState.durationMs > 0L,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            val displayedPosition = if (isDragging) (dragFraction * durationMs).toLong() else playbackState.positionMs
+            Text(formatDuration(displayedPosition), style = MaterialTheme.typography.labelSmall)
+            Text(formatDuration(playbackState.durationMs), style = MaterialTheme.typography.labelSmall)
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onToggleShuffle) {
+                Icon(
+                    imageVector = Icons.Rounded.Shuffle,
+                    contentDescription = "Shuffle",
+                    tint = if (playbackState.shuffleEnabled) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                )
+            }
+            IconButton(onClick = onSkipPrevious, enabled = track != null) {
+                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous", modifier = Modifier.size(32.dp))
+            }
+            FloatingActionButton(
+                onClick = onTogglePlayPause,
+                shape = CircleShape,
+            ) {
+                Icon(
+                    imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+                )
+            }
+            IconButton(onClick = onSkipNext, enabled = playbackState.queue.size > 1) {
+                Icon(Icons.Rounded.SkipNext, contentDescription = "Next", modifier = Modifier.size(32.dp))
+            }
+            IconButton(onClick = onCycleRepeat) {
+                Icon(
+                    imageVector = if (playbackState.repeatMode == RepeatMode.ONE) {
+                        Icons.Rounded.RepeatOne
+                    } else {
+                        Icons.Rounded.Repeat
+                    },
+                    contentDescription = "Repeat Mode",
+                    tint = if (playbackState.repeatMode != RepeatMode.OFF) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                )
+            }
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = "Nothing Playing",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = "Tap a track to start • DSP Ready",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                text = playbackState.sleepTimerRemainingMs?.let {
+                    "Sleep Timer (${formatDuration(it)})"
+                } ?: "Sleep Timer",
+                style = MaterialTheme.typography.labelLarge,
             )
         }
-        Spacer(modifier = Modifier.width(8.dp))
-        IconButton(onClick = { /* Chunk 4: Open EQ / Spatializer sheet */ }) {
-            Icon(Icons.Rounded.Equalizer, contentDescription = "Audio Frequencies & EQ")
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                FilterChip(
+                    selected = playbackState.sleepTimerRemainingMs == null,
+                    onClick = onCancelSleepTimer,
+                    label = { Text("Off") },
+                )
+            }
+            val options = listOf(1, 15, 30, 45, 60)
+            itemsIndexed(options) { _, mins ->
+                FilterChip(
+                    selected = false,
+                    onClick = { onStartSleepTimer(mins) },
+                    label = { Text("${mins}m") },
+                )
+            }
         }
-        IconButton(onClick = { /* Chunk 3: Toggle Play/Pause */ }) {
-            Icon(Icons.Rounded.PlayArrow, contentDescription = "Play or Pause")
+
+        Text(
+            text = "Queue (${playbackState.queue.size})",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(180.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            itemsIndexed(playbackState.queue) { index, item ->
+                val isCurrent = index == playbackState.currentIndex
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        )
+                        .clickable { onSkipToQueueIndex(index) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = item.artist,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(onClick = { onRemoveFromQueue(index) }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Remove", modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
         }
+        Spacer(modifier = Modifier.height(12.dp))
     }
 }
 
@@ -201,10 +732,51 @@ private fun PlaceholderScreen(
     }
 }
 
+private fun formatDuration(ms: Long): String {
+    val totalSeconds = (ms / 1_000L).coerceAtLeast(0L)
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return String.format(Locale.US, "%d:%02d", minutes, seconds)
+}
+
+private fun formatBytes(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return String.format(Locale.US, "%.1f MB", mb)
+}
+
 @Preview(showBackground = true)
 @Composable
 private fun FreeWaveShellPreview() {
     FreeWaveTheme(amoledDark = true, dynamicColor = false) {
-        FreeWaveShell()
+        FreeWaveShellContent(
+            playbackState = PlaybackUiState(
+                currentTrack = PlaybackTrack(
+                    id = "preview:1",
+                    title = "Midnight Waves",
+                    artist = "FreeWave Demo",
+                    uri = "file:///sample.mp3",
+                    isLocal = true,
+                ),
+                positionMs = 45_000L,
+                durationMs = 180_000L,
+            ),
+            localTracks = emptyList(),
+            cacheStats = CacheStats(),
+            onPickLocalAudio = {},
+            onPlayLocalAt = {},
+            onPlayNext = {},
+            onAddToQueue = {},
+            onTogglePlayPause = {},
+            onSkipNext = {},
+            onSkipPrevious = {},
+            onSeekTo = {},
+            onToggleShuffle = {},
+            onCycleRepeat = {},
+            onSkipToQueueIndex = {},
+            onRemoveFromQueue = {},
+            onStartSleepTimer = {},
+            onCancelSleepTimer = {},
+            onClearStreamCache = {},
+        )
     }
 }

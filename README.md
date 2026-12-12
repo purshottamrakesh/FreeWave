@@ -25,14 +25,14 @@
 
 ## ✨ Highlights & Planned Architecture
 
-> **Development Status:** FreeWave is actively being built in **8 modular, verified chunks**. **Chunks 1 & 2** (App Shell, Liquid Glass foundation, Room `2.8.5` database, DataStore preferences, and unit tests) are complete and compiling today; **Chunks 3–8** are in active development.
+> **Development Status:** FreeWave is actively being built in **8 modular, verified chunks**. **Chunks 1 & 2** are complete, **Chunk 3** (Media3 playback engine, isolated caches, background services, queue & sleep timer) is implemented & JVM-tested (awaiting final live-device playback test), and **Chunks 4–8** are on the roadmap.
 
 | Domain | Architecture & Capabilities | Status |
 | :--- | :--- | :---: |
 | **Liquid Glass UI** | AMOLED Dark & Dynamic Material You theming backed by **Haze `2.2.0`** real-time refraction/blur (`hazeGlass` / `hazeBlur`) + floating mini-player shell | ✅ Done *(Chunk 1)* |
 | **Local Persistence** | **Room `2.8.5`** (`tracks`, `playlists`, ordered `playlist_track_cross_ref`, `eq_presets`, `search_history`, `play_history`) + **DataStore** settings & 6 built-in EQ/spatial profiles | ✅ Done *(Chunk 2)* |
-| **Media3 Playback & Caching** | `MediaSessionService`, lazy `ResolvingDataSource` for expiring stream URLs, isolated LRU stream cache vs. `NoOpCacheEvictor` offline downloads, queue & sleep timer | 🚧 Next *(Chunk 3)* |
-| **On-Device Audio DSP** | Custom **Mid-Side Stereo Widener + Binaural Crossfeed** `BaseAudioProcessor`, **15-band EQ** (`25 Hz – 16 kHz`) + 3-band MBC + Limiter via `DynamicsProcessing`, AutoEQ `.txt` importer, Skip Silence, Crossfade, ReplayGain/LUFS | ⏳ Planned *(Chunk 4)* |
+| **Media3 Playback & Caching** | `FreeWavePlaybackService` (`MediaSessionService`), `FreeWaveDownloadService`, lazy `ResolvingDataSource` for `ytm://` URIs, isolated LRU stream cache vs. `NoOpCacheEvictor` offline downloads, `PlaybackController`, `SleepTimerController` & Library local audio picker | 🧪 Built & JVM-Tested *(Chunk 3)* |
+| **On-Device Audio DSP** | Custom **Mid-Side Stereo Widener + Binaural Crossfeed** `BaseAudioProcessor`, **15-band EQ** (`25 Hz – 16 kHz`) + 3-band MBC + Limiter via `DynamicsProcessing`, AutoEQ `.txt` importer, Skip Silence, Crossfade, ReplayGain/LUFS | 🚧 Next *(Chunk 4)* |
 | **Hybrid YouTube Music** | Ktor `InnerTube` browse/search + `NewPipeExtractor` deciphering + on-device WebView `poToken` fallback | ⏳ Planned *(Chunk 5)* |
 | **Account & Playlist Sync** | YTM session cookie sync (`SAPISIDHASH`) + **$0 Spotify import** (public URL embed parser + Exportify CSV/JSON + fuzzy YTM track matcher) | ⏳ Planned *(Chunk 6)* |
 | **Rich Media Now Playing** | Time-synced `.lrc` lyrics (`LRCLIB`), dynamic `Palette` gradients, AGSL `RuntimeShader` refraction, seamless Audio ↔ Music Video switching | ⏳ Planned *(Chunk 7)* |
@@ -46,7 +46,7 @@ Detailed technical specifications for every phase live in [docs/IMPLEMENTATION_P
 
 - [x] **Chunk 1:** Project Scaffold, AGP 9.1.1 / SDK 37 Setup, Permissions & Liquid Glass Shell
 - [x] **Chunk 2:** Room `2.8.5` Database, DAOs, Repositories, Built-in EQ Presets, DataStore & Robolectric Tests
-- [ ] **Chunk 3:** Media3 Playback Engine, Isolated Stream/Download Caches & Background `MediaSessionService`
+- [ ] **Chunk 3:** Media3 Playback Engine, Isolated Stream/Download Caches & Background `MediaSessionService` *(code + JVM tests complete; final live phone playback verification pending)*
 - [ ] **Chunk 4:** Audio DSP Engine (Mid-Side Spatializer, `DynamicsProcessing` 15-Band EQ, AutoEQ, Crossfade)
 - [ ] **Chunk 5:** Hybrid YouTube Music (`InnerTube` + `NewPipeExtractor` + `poToken`)
 - [ ] **Chunk 6:** Account Integrations (YTM Cookie Sync + Key-Free Spotify URL/CSV Import)
@@ -89,13 +89,15 @@ FreeWave/
         │       │   ├── local/        # Entities, DAOs, RoomConverters, BuiltInEqPresets, FreeWaveDatabase
         │       │   ├── preferences/  # DataStore UserPreferences & PreferencesRepository
         │       │   └── repository/   # LibraryRepository & EqRepository
-        │       ├── di/               # Hilt DatabaseModule
+        │       ├── di/               # Hilt DatabaseModule & PlaybackModule
+        │       ├── playback/         # CacheHolder, StreamUriResolver, Services, PlaybackController, SleepTimer
         │       └── ui/
-        │           ├── navigation/   # FreeWaveShell & floating Liquid Glass MiniPlayerBar
+        │           ├── navigation/   # FreeWaveShell, Library picker, Liquid Glass MiniPlayerBar & Player Sheet
+        │           ├── playback/     # PlaybackViewModel
         │           └── theme/        # AMOLED theme & Modifier.liquidGlass()
-        └── test/java/com/freewave/app/data/
-            ├── FreeWaveDatabaseTest.kt
-            └── PreferencesRepositoryTest.kt
+        └── test/java/com/freewave/app/
+            ├── data/                 # FreeWaveDatabaseTest & PreferencesRepositoryTest
+            └── playback/             # SleepTimerEngineTest, StreamUriResolverTest, CacheIsolationAndPlaybackMapperTest
 ```
 
 ---
