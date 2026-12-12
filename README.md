@@ -1,0 +1,152 @@
+<div align="center">
+
+# FreeWave
+
+**A 100% free, zero-backend, audiophile-grade Android music player built with Kotlin, Jetpack Compose, Liquid Glass UI, Media3, and on-device DSP.**
+
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+![Min SDK](https://img.shields.io/badge/Min%20SDK-28%20(Android%209)-3DDC84?logo=android&logoColor=white)
+![Target SDK](https://img.shields.io/badge/Target%20SDK-36%20(Android%2016)-3DDC84?logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.3.20-7F52FF?logo=kotlin&logoColor=white)
+![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203%20%2B%20Haze%202.2-4285F4?logo=jetpackcompose&logoColor=white)
+
+[Features](#-highlights--planned-architecture) • [Build Roadmap](#-8-chunk-build-roadmap) • [Tech Stack](#-tech-stack) • [Getting Started](#-getting-started) • [Contributing](CONTRIBUTING.md)
+
+</div>
+
+---
+
+## Why FreeWave?
+
+**FreeWave** is a clean-room, open-source Android music client inspired by [LastWave-Native](https://github.com/Clash-Projects/LastWave-Native). Every feature—audio extraction, playlist matching, synchronized lyrics, offline caching, and real-time frequency/spatial DSP—runs **100% on-device** with **$0 server infrastructure** and **zero ad or analytics SDKs**.
+
+---
+
+## ✨ Highlights & Planned Architecture
+
+> **Development Status:** FreeWave is actively being built in **8 modular, verified chunks**. **Chunks 1 & 2** (App Shell, Liquid Glass foundation, Room `2.8.5` database, DataStore preferences, and unit tests) are complete and compiling today; **Chunks 3–8** are in active development.
+
+| Domain | Architecture & Capabilities | Status |
+| :--- | :--- | :---: |
+| **Liquid Glass UI** | AMOLED Dark & Dynamic Material You theming backed by **Haze `2.2.0`** real-time refraction/blur (`hazeGlass` / `hazeBlur`) + floating mini-player shell | ✅ Done *(Chunk 1)* |
+| **Local Persistence** | **Room `2.8.5`** (`tracks`, `playlists`, ordered `playlist_track_cross_ref`, `eq_presets`, `search_history`, `play_history`) + **DataStore** settings & 6 built-in EQ/spatial profiles | ✅ Done *(Chunk 2)* |
+| **Media3 Playback & Caching** | `MediaSessionService`, lazy `ResolvingDataSource` for expiring stream URLs, isolated LRU stream cache vs. `NoOpCacheEvictor` offline downloads, queue & sleep timer | 🚧 Next *(Chunk 3)* |
+| **On-Device Audio DSP** | Custom **Mid-Side Stereo Widener + Binaural Crossfeed** `BaseAudioProcessor`, **15-band EQ** (`25 Hz – 16 kHz`) + 3-band MBC + Limiter via `DynamicsProcessing`, AutoEQ `.txt` importer, Skip Silence, Crossfade, ReplayGain/LUFS | ⏳ Planned *(Chunk 4)* |
+| **Hybrid YouTube Music** | Ktor `InnerTube` browse/search + `NewPipeExtractor` deciphering + on-device WebView `poToken` fallback | ⏳ Planned *(Chunk 5)* |
+| **Account & Playlist Sync** | YTM session cookie sync (`SAPISIDHASH`) + **$0 Spotify import** (public URL embed parser + Exportify CSV/JSON + fuzzy YTM track matcher) | ⏳ Planned *(Chunk 6)* |
+| **Rich Media Now Playing** | Time-synced `.lrc` lyrics (`LRCLIB`), dynamic `Palette` gradients, AGSL `RuntimeShader` refraction, seamless Audio ↔ Music Video switching | ⏳ Planned *(Chunk 7)* |
+| **Local Library & Release** | `MediaStore` local FLAC/MP3/AAC/OGG scanner, offline download queue manager, R8 release optimization & signed APK workflow | ⏳ Planned *(Chunk 8)* |
+
+---
+
+## 🗺️ 8-Chunk Build Roadmap
+
+Detailed technical specifications for every phase live in [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md).
+
+- [x] **Chunk 1:** Project Scaffold, AGP 9.1.1 / SDK 37 Setup, Permissions & Liquid Glass Shell
+- [x] **Chunk 2:** Room `2.8.5` Database, DAOs, Repositories, Built-in EQ Presets, DataStore & Robolectric Tests
+- [ ] **Chunk 3:** Media3 Playback Engine, Isolated Stream/Download Caches & Background `MediaSessionService`
+- [ ] **Chunk 4:** Audio DSP Engine (Mid-Side Spatializer, `DynamicsProcessing` 15-Band EQ, AutoEQ, Crossfade)
+- [ ] **Chunk 5:** Hybrid YouTube Music (`InnerTube` + `NewPipeExtractor` + `poToken`)
+- [ ] **Chunk 6:** Account Integrations (YTM Cookie Sync + Key-Free Spotify URL/CSV Import)
+- [ ] **Chunk 7:** Synced Lyrics (`LRCLIB`), Music Video Toggle & AGSL Liquid Glass Now Playing
+- [ ] **Chunk 8:** Local `MediaStore` Scanner, Offline Downloads Manager & R8 Release Build
+
+---
+
+## 🛠️ Tech Stack
+
+| Layer | Technology |
+| :--- | :--- |
+| **Build & Toolchain** | Gradle `9.3.1`, AGP `9.1.1`, Built-in Kotlin `2.3.20`, KSP `2.3.6`, JDK `17` (`desugar_jdk_libs 2.1.4`) |
+| **UI & Visual Effects** | Jetpack Compose (BOM `2026.04.01`), Material 3, Navigation Compose `2.8.8`, **Haze `2.2.0`**, Palette KTX, Coil 3 |
+| **DI & Storage** | Dagger Hilt `2.61`, Room `2.8.5`, Preferences DataStore `1.1.1`, Kotlinx Serialization `1.7.3` |
+| **Audio & Networking** | AndroidX Media3 `1.11.1` (`ExoPlayer`, `MediaSession`, `ui-compose`, `datasource-okhttp`), Ktor `3.6.2` (`OkHttp`), `NewPipeExtractor v0.27.0` *(Chunk 5)* |
+| **Testing** | JUnit 4, Kotlinx Coroutines Test, Robolectric `4.18.1`, AndroidX Test Core, Room Testing |
+
+---
+
+## 📂 Project Structure
+
+```text
+FreeWave/
+├── .github/                  # CI workflow, bug/feature forms, PR template
+├── docs/
+│   └── IMPLEMENTATION_PLAN.md
+├── gradle/
+│   ├── libs.versions.toml    # Centralized Gradle version catalog
+│   └── wrapper/
+└── app/
+    ├── schemas/              # Exported Room database schemas (versioned)
+    └── src/
+        ├── main/
+        │   ├── AndroidManifest.xml
+        │   └── java/com/freewave/app/
+        │       ├── FreeWaveApp.kt
+        │       ├── MainActivity.kt
+        │       ├── data/
+        │       │   ├── local/        # Entities, DAOs, RoomConverters, BuiltInEqPresets, FreeWaveDatabase
+        │       │   ├── preferences/  # DataStore UserPreferences & PreferencesRepository
+        │       │   └── repository/   # LibraryRepository & EqRepository
+        │       ├── di/               # Hilt DatabaseModule
+        │       └── ui/
+        │           ├── navigation/   # FreeWaveShell & floating Liquid Glass MiniPlayerBar
+        │           └── theme/        # AMOLED theme & Modifier.liquidGlass()
+        └── test/java/com/freewave/app/data/
+            ├── FreeWaveDatabaseTest.kt
+            └── PreferencesRepositoryTest.kt
+```
+
+---
+
+## 🚀 Getting Started
+
+### Prerequisites
+* **JDK 17** (Eclipse Temurin 17 recommended)
+* **Android SDK** with:
+  * `platforms;android-37` (`compileSdk = 37`)
+  * `build-tools;37.0.0` (and `36.0.0`)
+  * `platform-tools`
+* Android Studio (or CLI with `ANDROID_HOME` / `local.properties` configured)
+
+### Build & Run Tests Locally
+
+1. **Clone the repository**
+   ```bash
+   git clone https://github.com/purshottamrakesh/FreeWave.git
+   cd FreeWave
+   ```
+
+2. **Point Gradle to your Android SDK** (if `ANDROID_HOME` is not already set, create `local.properties` in the repo root):
+   ```properties
+   sdk.dir=/path/to/Android/Sdk
+   ```
+
+3. **Run the JVM unit tests** (Room SQLite via Robolectric + DataStore tests):
+   ```bash
+   ./gradlew testDebugUnitTest
+   ```
+   *(On Windows PowerShell: `.\gradlew.bat testDebugUnitTest`)*
+
+4. **Build the Debug APK**:
+   ```bash
+   ./gradlew assembleDebug
+   ```
+   Output APK: `app/build/outputs/apk/debug/app-debug.apk`
+
+---
+
+## 🤝 Contributing
+
+Contributions, bug reports, and audio DSP ideas are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+
+## 📄 License & Disclaimer
+
+* **License:** Distributed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE) for the full text.
+* **Disclaimer:** FreeWave is an independent client application for personal playback and local audio customization. Users are responsible for complying with the terms of service of any external services they connect to.
+
+---
+
+<div align="center">
+Made with Jetpack Compose, Media3, and a love for clean audio.
+</div>

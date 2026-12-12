@@ -1,0 +1,19 @@
+name: Feature Request
+description: Suggest an enhancement, DSP profile, or integration for FreeWave
+title: "[Feature]: "
+labels: [ "enhancement" ]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature Summary
+      description: Describe the feature or improvement you'd like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Why is this useful?
+      description: Explain how this fits FreeWave's on-device, zero-backend philosophy.
+    validations:
+      required: true
