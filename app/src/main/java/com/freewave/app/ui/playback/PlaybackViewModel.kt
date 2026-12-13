@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -49,6 +50,13 @@ class PlaybackViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             runCatching { playbackController.ensureConnected() }
+        }
+        viewModelScope.launch {
+            val tracks = localTracks.first { it.isNotEmpty() }
+            val updated = localAudioMetadataReader.backfillMissingArtwork(tracks)
+            if (updated.isNotEmpty()) {
+                libraryRepository.upsertTracks(updated)
+            }
         }
         refreshCacheStats()
     }
@@ -97,6 +105,8 @@ class PlaybackViewModel @Inject constructor(
     fun removeFromQueue(index: Int) = playbackController.removeFromQueue(index)
 
     fun startSleepTimer(minutes: Int) = sleepTimerController.startMinutes(minutes)
+
+    fun startCustomSleepTimer(durationMs: Long) = sleepTimerController.startDurationMs(durationMs)
 
     fun cancelSleepTimer() = sleepTimerController.cancel()
 

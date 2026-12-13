@@ -2,6 +2,7 @@ package com.freewave.app.playback.service
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -10,11 +11,16 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.freewave.app.MainActivity
 import com.freewave.app.data.repository.LibraryRepository
+import com.freewave.app.playback.RepeatMode
+import com.freewave.app.playback.SleepTimerStateHolder
 import com.freewave.app.playback.source.PlaybackDataSourceFactory
 import com.freewave.app.playback.toMediaItem
 import com.freewave.app.playback.toPlaybackTrack
@@ -38,12 +44,17 @@ class FreeWavePlaybackService : MediaSessionService() {
     @Inject
     lateinit var libraryRepository: LibraryRepository
 
+    @Inject
+    lateinit var sleepTimerStateHolder: SleepTimerStateHolder
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaSession: MediaSession? = null
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        setMediaNotificationProvider(FreeWaveMediaNotificationProvider(this, sleepTimerStateHolder))
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
@@ -69,6 +80,14 @@ class FreeWavePlaybackService : MediaSessionService() {
                     }
                 }
             }
+
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                refreshMediaButtonPreferences(player)
+            }
+
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                refreshMediaButtonPreferences(player)
+            }
         })
 
         val sessionActivityIntent = PendingIntent.getActivity(
@@ -82,8 +101,13 @@ class FreeWavePlaybackService : MediaSessionService() {
 
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(sessionActivityIntent)
+            .setBitmapLoader(FreeWaveBitmapLoader(this))
+            .setPeriodicPositionUpdateEnabled(true)
+            .setMediaButtonPreferences(buildMediaButtonPreferences(player))
             .setCallback(SessionCallback())
             .build()
+
+        observeSleepTimerNotificationUpdates()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
@@ -98,6 +122,7 @@ class FreeWavePlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        mainScope.cancel()
         serviceScope.cancel()
         mediaSession?.run {
             player.release()
@@ -107,7 +132,107 @@ class FreeWavePlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
+    @OptIn(UnstableApi::class)
+    private fun observeSleepTimerNotificationUpdates() {
+        mainScope.launch {
+            var lastWasActive = false
+            var lastBucket = -1L
+            sleepTimerStateHolder.status.collect { status ->
+                val remaining = status.remainingMs
+                if (remaining == null) {
+                    if (lastWasActive) {
+                        lastWasActive = false
+                        lastBucket = -1L
+                        triggerNotificationUpdate()
+                    }
+                    return@collect
+                }
+                val bucket = if (remaining <= 10_000L) remaining / 2_000L else remaining / 15_000L
+                if (!lastWasActive || bucket != lastBucket) {
+                    lastWasActive = true
+                    lastBucket = bucket
+                    if (mediaSession?.player?.mediaItemCount ?: 0 > 0) {
+                        triggerNotificationUpdate()
+                    }
+                }
+            }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun refreshMediaButtonPreferences(player: Player) {
+        mediaSession?.setMediaButtonPreferences(buildMediaButtonPreferences(player))
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun buildMediaButtonPreferences(player: Player): List<CommandButton> {
+        val shuffleIcon = if (player.shuffleModeEnabled) {
+            CommandButton.ICON_SHUFFLE_ON
+        } else {
+            CommandButton.ICON_SHUFFLE_OFF
+        }
+        val shuffleButton = CommandButton.Builder(shuffleIcon)
+            .setSessionCommand(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
+            .setDisplayName("Shuffle")
+            .setSlots(CommandButton.SLOT_BACK_SECONDARY)
+            .build()
+
+        val repeatIcon = when (RepeatMode.fromPlayerRepeatMode(player.repeatMode)) {
+            RepeatMode.ALL -> CommandButton.ICON_REPEAT_ALL
+            RepeatMode.ONE -> CommandButton.ICON_REPEAT_ONE
+            RepeatMode.OFF -> CommandButton.ICON_REPEAT_OFF
+        }
+        val repeatButton = CommandButton.Builder(repeatIcon)
+            .setSessionCommand(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
+            .setDisplayName("Repeat")
+            .setSlots(CommandButton.SLOT_FORWARD_SECONDARY)
+            .build()
+
+        return listOf(shuffleButton, repeatButton)
+    }
+
     private inner class SessionCallback : MediaSession.Callback {
+
+        @OptIn(UnstableApi::class)
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult {
+            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                .buildUpon()
+                .add(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
+                .add(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                .setAvailableSessionCommands(sessionCommands)
+                .build()
+        }
+
+        @OptIn(UnstableApi::class)
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            val player = session.player
+            when (customCommand.customAction) {
+                ACTION_TOGGLE_SHUFFLE -> {
+                    player.shuffleModeEnabled = !player.shuffleModeEnabled
+                    refreshMediaButtonPreferences(player)
+                }
+                ACTION_CYCLE_REPEAT -> {
+                    val next = RepeatMode.fromPlayerRepeatMode(player.repeatMode).next()
+                    player.repeatMode = next.toPlayerRepeatMode()
+                    refreshMediaButtonPreferences(player)
+                }
+                else -> return super.onCustomCommand(session, controller, customCommand, args)
+            }
+            return SettableFuture.create<SessionResult>().apply {
+                set(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+        }
+
         @OptIn(UnstableApi::class)
         override fun onPlaybackResumption(
             mediaSession: MediaSession,
@@ -128,5 +253,10 @@ class FreeWavePlaybackService : MediaSessionService() {
             }
             return future
         }
+    }
+
+    companion object {
+        const val ACTION_TOGGLE_SHUFFLE = "com.freewave.app.action.TOGGLE_SHUFFLE"
+        const val ACTION_CYCLE_REPEAT = "com.freewave.app.action.CYCLE_REPEAT"
     }
 }

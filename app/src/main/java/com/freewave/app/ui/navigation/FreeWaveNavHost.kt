@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +28,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -43,25 +43,24 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -89,8 +88,15 @@ import com.freewave.app.data.local.entity.TrackEntity
 import com.freewave.app.playback.PlaybackTrack
 import com.freewave.app.playback.PlaybackUiState
 import com.freewave.app.playback.RepeatMode
+import com.freewave.app.ui.playback.AnimatedSegmentedProgressStrip
+import com.freewave.app.ui.playback.AnimatedWaveformScrubber
 import com.freewave.app.ui.playback.CacheStats
+import com.freewave.app.ui.playback.CustomSleepTimerDialog
+import com.freewave.app.ui.playback.LiveSpectrumBars
 import com.freewave.app.ui.playback.PlaybackViewModel
+import com.freewave.app.ui.playback.SleepTimerCountdownBadge
+import com.freewave.app.ui.playback.TrackArtworkBadge
+import com.freewave.app.ui.playback.formatPlaybackDuration
 import com.freewave.app.ui.theme.FreeWaveTheme
 import com.freewave.app.ui.theme.liquidGlass
 import dev.chrisbanes.haze.HazeState
@@ -160,6 +166,7 @@ fun FreeWaveShell(
         onSkipToQueueIndex = viewModel::skipToQueueIndex,
         onRemoveFromQueue = viewModel::removeFromQueue,
         onStartSleepTimer = viewModel::startSleepTimer,
+        onStartCustomSleepTimer = viewModel::startCustomSleepTimer,
         onCancelSleepTimer = viewModel::cancelSleepTimer,
         onClearStreamCache = viewModel::clearStreamCache,
     )
@@ -184,6 +191,7 @@ fun FreeWaveShellContent(
     onSkipToQueueIndex: (Int) -> Unit,
     onRemoveFromQueue: (Int) -> Unit,
     onStartSleepTimer: (Int) -> Unit,
+    onStartCustomSleepTimer: (Long) -> Unit,
     onCancelSleepTimer: () -> Unit,
     onClearStreamCache: () -> Unit,
 ) {
@@ -192,6 +200,7 @@ fun FreeWaveShellContent(
     val currentDestination = navBackStackEntry?.destination
     val hazeState = rememberHazeState()
     var showPlayerSheet by remember { mutableStateOf(false) }
+    val artworkById = remember(localTracks) { localTracks.associate { it.id to it.artworkUrl } }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -199,6 +208,7 @@ fun FreeWaveShellContent(
             Column {
                 MiniPlayerBar(
                     playbackState = playbackState,
+                    resolvedArtworkUri = playbackState.currentTrack?.let { it.artworkUri ?: artworkById[it.id] },
                     hazeState = hazeState,
                     onClick = { showPlayerSheet = true },
                     onTogglePlayPause = onTogglePlayPause,
@@ -284,6 +294,7 @@ fun FreeWaveShellContent(
         ) {
             NowPlayingSheetContent(
                 playbackState = playbackState,
+                artworkById = artworkById,
                 onTogglePlayPause = onTogglePlayPause,
                 onSkipNext = onSkipNext,
                 onSkipPrevious = onSkipPrevious,
@@ -293,6 +304,7 @@ fun FreeWaveShellContent(
                 onSkipToQueueIndex = onSkipToQueueIndex,
                 onRemoveFromQueue = onRemoveFromQueue,
                 onStartSleepTimer = onStartSleepTimer,
+                onStartCustomSleepTimer = onStartCustomSleepTimer,
                 onCancelSleepTimer = onCancelSleepTimer,
             )
         }
@@ -302,6 +314,7 @@ fun FreeWaveShellContent(
 @Composable
 private fun MiniPlayerBar(
     playbackState: PlaybackUiState,
+    resolvedArtworkUri: String?,
     hazeState: HazeState,
     onClick: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -319,41 +332,74 @@ private fun MiniPlayerBar(
         modifier = modifier
             .liquidGlass(
                 hazeState = hazeState,
-                cornerRadius = 18.dp,
+                cornerRadius = 22.dp,
                 useRefraction = true,
+            )
+            .background(
+                color = Color(0xFF070C17).copy(alpha = 0.78f),
+                shape = RoundedCornerShape(22.dp),
+            )
+            .border(
+                width = 1.dp,
+                color = if (playbackState.isPlaying) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+                } else {
+                    Color.White.copy(alpha = 0.12f)
+                },
+                shape = RoundedCornerShape(22.dp),
             )
             .clickable(onClick = onClick),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            TrackArtworkBadge(
+                artworkUri = resolvedArtworkUri,
+                seedKey = current?.id ?: "idle",
+                isPlaying = playbackState.isPlaying,
+                size = 44.dp,
+                cornerRadius = 12.dp,
+            )
+            Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = current?.title ?: "Nothing Playing",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = current?.title ?: "Nothing Playing",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (current != null) {
+                        LiveSpectrumBars(
+                            isPlaying = playbackState.isPlaying,
+                            modifier = Modifier.size(width = 18.dp, height = 14.dp),
+                        )
+                    }
+                }
                 Text(
                     text = if (current != null) {
                         val timerSuffix = playbackState.sleepTimerRemainingMs
-                            ?.let { " • Sleep ${formatDuration(it)}" }
+                            ?.let { " • Sleep ${formatPlaybackDuration(it)}" }
                             .orEmpty()
                         "${current.artist}$timerSuffix"
                     } else {
                         "Pick local audio in Library • Media3 Ready"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             IconButton(onClick = onClick) {
                 Icon(Icons.Rounded.Equalizer, contentDescription = "Now Playing & Queue")
             }
@@ -368,13 +414,14 @@ private fun MiniPlayerBar(
             }
         }
         if (current != null) {
-            LinearProgressIndicator(
-                progress = { progress },
+            AnimatedSegmentedProgressStrip(
+                progressFraction = progress,
+                isPlaying = playbackState.isPlaying,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.dp),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = Color.Transparent,
+                    .padding(horizontal = 14.dp)
+                    .padding(bottom = 8.dp)
+                    .height(8.dp),
             )
         }
     }
@@ -451,11 +498,12 @@ private fun LibraryScreen(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AudioFile,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(32.dp),
+                    TrackArtworkBadge(
+                        artworkUri = track.artworkUrl,
+                        seedKey = track.id,
+                        isPlaying = false,
+                        size = 44.dp,
+                        cornerRadius = 10.dp,
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -466,7 +514,7 @@ private fun LibraryScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "${track.artist} • ${formatDuration(track.durationMs)}",
+                            text = "${track.artist} • ${formatPlaybackDuration(track.durationMs)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                             maxLines = 1,
@@ -529,6 +577,7 @@ private fun SettingsCacheScreen(
 @Composable
 private fun NowPlayingSheetContent(
     playbackState: PlaybackUiState,
+    artworkById: Map<String, String?>,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -538,17 +587,18 @@ private fun NowPlayingSheetContent(
     onSkipToQueueIndex: (Int) -> Unit,
     onRemoveFromQueue: (Int) -> Unit,
     onStartSleepTimer: (Int) -> Unit,
+    onStartCustomSleepTimer: (Long) -> Unit,
     onCancelSleepTimer: () -> Unit,
 ) {
     val track = playbackState.currentTrack
-    val durationMs = playbackState.durationMs.coerceAtLeast(1L)
-    var isDragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(0f) }
-    val sliderFraction = if (isDragging) {
-        dragFraction
-    } else {
-        (playbackState.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    }
+    val resolvedArtwork = track?.let { it.artworkUri ?: artworkById[it.id] }
+    val presetMinutes = remember { listOf(1, 15, 30, 45, 60) }
+    var showCustomTimerDialog by remember { mutableStateOf(false) }
+
+    val remainingMs = playbackState.sleepTimerRemainingMs
+    val totalSleepMs = playbackState.sleepTimerTotalMs
+    val isCustomTimerActive = remainingMs != null &&
+        presetMinutes.none { mins -> totalSleepMs == mins * 60_000L }
 
     Column(
         modifier = Modifier
@@ -556,40 +606,84 @@ private fun NowPlayingSheetContent(
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = track?.title ?: "Nothing Playing",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = track?.artist ?: "Pick audio in Library to begin",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            TrackArtworkBadge(
+                artworkUri = resolvedArtwork,
+                seedKey = track?.id ?: "empty",
+                isPlaying = playbackState.isPlaying,
+                size = 64.dp,
+                cornerRadius = 16.dp,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = track?.title ?: "Nothing Playing",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (track != null) {
+                        LiveSpectrumBars(
+                            isPlaying = playbackState.isPlaying,
+                            modifier = Modifier.size(width = 20.dp, height = 16.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = listOfNotNull(
+                        track?.artist ?: "Pick audio in Library to begin",
+                        track?.album?.takeIf { it.isNotBlank() },
+                    ).joinToString(" • "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (playbackState.queue.isNotEmpty() && playbackState.currentIndex >= 0) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(999.dp),
+                ) {
+                    Text(
+                        text = "${playbackState.currentIndex + 1}/${playbackState.queue.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
+        }
 
-        Slider(
-            value = sliderFraction,
-            onValueChange = {
-                isDragging = true
-                dragFraction = it
-            },
-            onValueChangeFinished = {
-                isDragging = false
-                onSeekTo((dragFraction * durationMs).toLong())
-            },
-            enabled = track != null && playbackState.durationMs > 0L,
+        AnimatedWaveformScrubber(
+            positionMs = playbackState.positionMs,
+            durationMs = playbackState.durationMs,
+            isPlaying = playbackState.isPlaying,
+            seedKey = track?.id ?: "idle",
+            onSeekTo = onSeekTo,
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            val displayedPosition = if (isDragging) (dragFraction * durationMs).toLong() else playbackState.positionMs
-            Text(formatDuration(displayedPosition), style = MaterialTheme.typography.labelSmall)
-            Text(formatDuration(playbackState.durationMs), style = MaterialTheme.typography.labelSmall)
+            Text(
+                text = formatPlaybackDuration(playbackState.positionMs),
+                style = MaterialTheme.typography.labelSmall,
+            )
+            Text(
+                text = formatPlaybackDuration(playbackState.durationMs),
+                style = MaterialTheme.typography.labelSmall,
+            )
         }
 
         Row(
@@ -634,28 +728,61 @@ private fun NowPlayingSheetContent(
             }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = playbackState.sleepTimerRemainingMs?.let {
-                    "Sleep Timer (${formatDuration(it)})"
-                } ?: "Sleep Timer",
-                style = MaterialTheme.typography.labelLarge,
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Sleep Timer",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            if (remainingMs != null) {
+                SleepTimerCountdownBadge(
+                    remainingMs = remainingMs,
+                    totalDurationMs = totalSleepMs,
+                )
+            }
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 FilterChip(
-                    selected = playbackState.sleepTimerRemainingMs == null,
+                    selected = remainingMs == null,
                     onClick = onCancelSleepTimer,
                     label = { Text("Off") },
                 )
             }
-            val options = listOf(1, 15, 30, 45, 60)
-            itemsIndexed(options) { _, mins ->
+            item {
                 FilterChip(
-                    selected = false,
+                    selected = isCustomTimerActive,
+                    onClick = { showCustomTimerDialog = true },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    label = {
+                        Text(
+                            if (isCustomTimerActive) {
+                                "Custom (${formatPlaybackDuration(remainingMs)})"
+                            } else {
+                                "Custom"
+                            },
+                        )
+                    },
+                )
+            }
+            itemsIndexed(presetMinutes) { _, mins ->
+                val isSelected = remainingMs != null && totalSleepMs == mins * 60_000L
+                FilterChip(
+                    selected = isSelected,
                     onClick = { onStartSleepTimer(mins) },
                     label = { Text("${mins}m") },
                 )
@@ -711,6 +838,15 @@ private fun NowPlayingSheetContent(
         }
         Spacer(modifier = Modifier.height(12.dp))
     }
+
+    if (showCustomTimerDialog) {
+        val remainingTrackMs = (playbackState.durationMs - playbackState.positionMs).coerceAtLeast(0L)
+        CustomSleepTimerDialog(
+            remainingTrackMs = remainingTrackMs,
+            onDismiss = { showCustomTimerDialog = false },
+            onConfirmDurationMs = onStartCustomSleepTimer,
+        )
+    }
 }
 
 @Composable
@@ -730,13 +866,6 @@ private fun PlaceholderScreen(
             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f),
         )
     }
-}
-
-private fun formatDuration(ms: Long): String {
-    val totalSeconds = (ms / 1_000L).coerceAtLeast(0L)
-    val minutes = totalSeconds / 60L
-    val seconds = totalSeconds % 60L
-    return String.format(Locale.US, "%d:%02d", minutes, seconds)
 }
 
 private fun formatBytes(bytes: Long): String {
@@ -775,6 +904,7 @@ private fun FreeWaveShellPreview() {
             onSkipToQueueIndex = {},
             onRemoveFromQueue = {},
             onStartSleepTimer = {},
+            onStartCustomSleepTimer = {},
             onCancelSleepTimer = {},
             onClearStreamCache = {},
         )

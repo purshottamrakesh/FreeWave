@@ -76,4 +76,41 @@ class SleepTimerEngineTest {
         assertFalse(expired)
         assertEquals(1.0f, volumeEvents.last(), 0.001f)
     }
+
+    @Test
+    fun restartingTimerPreservesNewTotalDuration() = runTest {
+        var totalMs: Long? = null
+        var remainingMs: Long? = null
+
+        val engine = SleepTimerEngine(
+            scope = this,
+            tickMs = 1_000L,
+            fadeWindowMs = 2_000L,
+            onRemainingChanged = { remainingMs = it },
+            onVolumeChanged = {},
+            onExpired = {},
+            onTotalChanged = { totalMs = it },
+        )
+
+        engine.start(durationMs = 5_000L)
+        runCurrent()
+        assertEquals(5_000L, totalMs)
+        assertEquals(5_000L, remainingMs)
+
+        engine.start(durationMs = 60_000L)
+        runCurrent()
+        assertEquals(60_000L, totalMs)
+        assertEquals(60_000L, remainingMs)
+    }
+
+    @Test
+    fun parseCustomSleepDurationValidatesMinutesAndSeconds() {
+        assertEquals(90_000L, parseCustomSleepDurationMs("1", "30"))
+        assertEquals(45_000L, parseCustomSleepDurationMs("", "45"))
+        assertEquals(600_000L, parseCustomSleepDurationMs("10", ""))
+        assertEquals(24L * 60L * 60L * 1_000L, parseCustomSleepDurationMs("5000", "0"))
+        assertNull(parseCustomSleepDurationMs("0", "0"))
+        assertNull(parseCustomSleepDurationMs("", ""))
+        assertNull(parseCustomSleepDurationMs("abc", "10"))
+    }
 }

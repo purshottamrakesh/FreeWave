@@ -35,14 +35,14 @@ Each chunk is sized to be built, compiled, and verified independently without hi
 - **DataStore Preferences:** Streaming quality (`AUTO` / `HIGH` / `LOW`), crossfade ms, skip silence toggle, ReplayGain/LUFS target, active EQ preset ID, AMOLED toggle, `OfflineOnly` mode.
 - **Done when:** Room DAOs + repositories compile and JVM unit tests verify CRUD + ordered playlist queries.
 
-### Chunk 3: Media3 Playback Engine, Cache Isolation & Background Service
-- **`PlaybackService` (`MediaSessionService`):** Notification controls, lock-screen artwork, headset button handling, foreground service lifecycle.
+### Chunk 3: Media3 Playback Engine, Cache Isolation & Background Service *(Completed & Verified on Device)*
+- **`PlaybackService` (`MediaSessionService`) & Rich Notification:** `FreeWaveMediaNotificationProvider` (`DefaultMediaNotificationProvider`) with custom app small icon, Shuffle/Repeat `CommandButton` custom actions, Next/Previous/Play-Pause lock-screen & shade controls, `FreeWaveBitmapLoader` (embedded cover art extraction + procedural obsidian-wave cover art fallback), periodic position updates for Android 13–16 wavy/system media progress bars, headset button handling, and foreground service lifecycle.
 - **Lazy Stream Resolution (`ResolvingDataSource`):** Resolves `ytm://VIDEO_ID` URIs just-in-time before ExoPlayer buffers/plays so 6-hour signed YouTube URLs never go stale in a long queue.
 - **Cache vs. Download Isolation:**
   - `streamCache` directory: `SimpleCache` + `LeastRecentlyUsedCacheEvictor` (configurable max MB)
   - `downloadsCache` directory: separate `SimpleCache` + `NoOpCacheEvictor` driven by Media3 `DownloadManager` & `DownloadService` (prevents offline downloads from ever being evicted by stream cache).
-- **Queue Controller & Sleep Timer:** Shuffle, Repeat (`OFF`/`ONE`/`ALL`), Play Next, Add to Queue, and Coroutine countdown Sleep Timer (with smooth volume fade-out).
-- **Done when:** App plays local audio in the background with Media3 notification, lock-screen metadata, and working Play/Pause/Seek/Skip controls.
+- **Queue Controller, Custom Sleep Timer & Motion Playing UI:** Shuffle, Repeat (`OFF`/`ONE`/`ALL`), Play Next, Add to Queue, Coroutine countdown Sleep Timer with quick presets + **Custom Duration picker** (minutes/seconds & end-of-track) + smooth fade-out, Dynamic-Island-inspired `MiniPlayerBar` & `NowPlayingSheetContent` featuring album artwork thumbnails, live animated equalizer bars, circular sleep timer countdown ring, and an interactive **Animated Waveform Progress Scrubber**.
+- **Done when:** App plays local audio in the background with rich artwork Media3 notification, lock-screen metadata, working Play/Pause/Seek/Skip/Shuffle/Repeat/Custom Sleep Timer controls, and animated in-app playback motion UI.
 
 ### Chunk 4: Audio DSP & Frequency Switcher ("Dolby / Spatial / 15-Band EQ")
 - **Custom Stereo Spatial Engine (`BaseAudioProcessor` on PCM float/16-bit buffers):**
@@ -55,7 +55,7 @@ Each chunk is sized to be built, compiled, and verified independently without hi
   - **AutoEQ `.txt` Importer:** Parses standard AutoEQ `GraphicEQ:` and parametric `Filter:` headphone correction profiles.
 - **Media3 Audio Hooks:** `SilenceSkippingAudioProcessor`, ReplayGain/LUFS pre-gain normalization, and smooth dual-player / volume-ramp Crossfade (`0s–12s`).
 - **System `Spatializer` Hook (API 33+):** Exposes hardware Spatializer toggle/status when playing multichannel local files or compatible spatial earbuds.
-- **Interactive UI Sheet:** Live draggable 15-band EQ curve, one-tap Frequency/Profile switcher pills, and AutoEQ file picker.
+- **Interactive UI Sheet & Audio-Reactive Spectrum Feed:** Live draggable 15-band EQ curve, one-tap Frequency/Profile switcher pills, AutoEQ file picker, and real-time multi-band PCM magnitude `StateFlow` feeding the Now Playing & Mini-Player animated equalizer/waveform bars with actual bass/mid/treble energy.
 - **Done when:** Switching profiles and dragging any of the 15 frequency bands audibly alters live playback without clipping or session-ID leaks.
 
 ### Chunk 5: Hybrid YouTube Music (`InnerTube` + `NewPipeExtractor` + `poToken`)
@@ -80,9 +80,9 @@ Each chunk is sized to be built, compiled, and verified independently without hi
 
 ### Chunk 7: Rich Media — Synced Lyrics, Music Video Toggle & AGSL Liquid Glass Now Playing
 - **Synced Lyrics (`LRCLIB` API):** Fetches time-synced `.lrc` lyrics (fallback to plain lyrics) with smooth auto-scroll, active-line glow, and tap-to-seek.
-- **Liquid Glass Now Playing Screen:**
-  - `Palette` color extraction from album art driving animated mesh/gradient backdrops.
-  - **Haze 2.2.0** (`hazeGlass`) + **AGSL `RuntimeShader` (API 33+)** interactive refraction lens card around album artwork and controls.
+- **Liquid Glass Now Playing Screen & Dynamic-Island HUD:**
+  - `Palette` color extraction from album art driving animated mesh/gradient backdrops and notification accent theming.
+  - **Haze 2.2.0** (`hazeGlass`) + **AGSL `RuntimeShader` (API 33+)** interactive refraction lens card around full-screen expanding album artwork, Dynamic-Island-inspired compact playback pill/motion controls, and frequency-reactive animated waveform scrubber synced with lyrics/chapters.
 - **Audio <-> Music Video Toggle:** Resolves matching video stream via InnerTube/NewPipe and seamlessly swaps playback at exact `currentPosition` inside a Compose `PlayerSurface` (`media3-ui-compose`).
 - **Done when:** Full-screen player renders dynamic colors, real-time synced lyrics, and switches cleanly between Audio-only and Music Video modes.
 

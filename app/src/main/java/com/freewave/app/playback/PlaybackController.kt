@@ -66,6 +66,7 @@ data class PlaybackUiState(
     val shuffleEnabled: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val sleepTimerRemainingMs: Long? = null,
+    val sleepTimerTotalMs: Long? = null,
 )
 
 @Singleton
@@ -241,8 +242,13 @@ class PlaybackController @Inject constructor(
         mediaController?.volume = volume.coerceIn(0f, 1f)
     }
 
-    fun updateSleepTimerRemaining(remainingMs: Long?) {
-        _state.update { it.copy(sleepTimerRemainingMs = remainingMs) }
+    fun updateSleepTimerState(remainingMs: Long?, totalMs: Long?) {
+        _state.update {
+            it.copy(
+                sleepTimerRemainingMs = remainingMs,
+                sleepTimerTotalMs = totalMs,
+            )
+        }
     }
 
     private fun syncFromPlayer(player: Player) {
@@ -285,7 +291,7 @@ class PlaybackController @Inject constructor(
                         durationMs = player.duration.takeIf { d -> d > 0 } ?: it.durationMs,
                     )
                 }
-                delay(500L)
+                delay(250L)
             }
         }
     }
