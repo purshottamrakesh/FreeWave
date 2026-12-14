@@ -44,7 +44,7 @@ Each chunk is sized to be built, compiled, and verified independently without hi
 - **Queue Controller, Custom Sleep Timer & Motion Playing UI:** Shuffle, Repeat (`OFF`/`ONE`/`ALL`), Play Next, Add to Queue, Coroutine countdown Sleep Timer with quick presets + **Custom Duration picker** (minutes/seconds & end-of-track) + smooth fade-out, Dynamic-Island-inspired `MiniPlayerBar` & `NowPlayingSheetContent` featuring album artwork thumbnails, live animated equalizer bars, circular sleep timer countdown ring, and an interactive **Animated Waveform Progress Scrubber**.
 - **Done when:** App plays local audio in the background with rich artwork Media3 notification, lock-screen metadata, working Play/Pause/Seek/Skip/Shuffle/Repeat/Custom Sleep Timer controls, and animated in-app playback motion UI.
 
-### Chunk 4: Audio DSP & Frequency Switcher ("Dolby / Spatial / 15-Band EQ")
+### Chunk 4: Audio DSP & Frequency Switcher ("Dolby / Spatial / 15-Band EQ") *(Completed & Verified on Device)*
 - **Custom Stereo Spatial Engine (`BaseAudioProcessor` on PCM float/16-bit buffers):**
   - **Mid-Side (M/S) Matrix (`M = (L+R)/2`, `S = (L-R)/2`):** Adjustable stereo width (`0%` Mono -> `100%` Natural -> `165%` Wide/Surround) — delivers deterministic spatial soundstage on **all 2-channel YouTube Music stereo streams** across every phone.
   - **Binaural Headphone Crossfeed & Subtle Early Reflections:** Reduces headphone fatigue and creates speaker-like room depth.
