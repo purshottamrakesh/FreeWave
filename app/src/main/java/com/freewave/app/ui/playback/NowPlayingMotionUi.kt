@@ -63,6 +63,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.freewave.app.playback.dsp.AudioSpectrumSnapshot
 import com.freewave.app.playback.parseCustomSleepDurationMs
 import java.util.Locale
 import kotlin.math.PI
@@ -188,6 +189,7 @@ private fun ProceduralSoundwaveCanvas(
 @Composable
 fun LiveSpectrumBars(
     isPlaying: Boolean,
+    spectrum: AudioSpectrumSnapshot = AudioSpectrumSnapshot.SILENT,
     barCount: Int = 4,
     barColor: Color = MaterialTheme.colorScheme.primary,
     modifier: Modifier = Modifier,
@@ -214,7 +216,14 @@ fun LiveSpectrumBars(
         val barWidth = ((size.width - spacing * (barCount - 1)) / barCount).coerceAtLeast(2f)
         for (i in 0 until barCount) {
             val harmonic = 0.5f + 0.5f * sin(phase * (1.0f + i * 0.35f) + i * 1.4f)
-            val fraction = (0.24f + 0.76f * harmonic * playMix).coerceIn(0.20f, 1f)
+            val liveEnergy = if (spectrum.isSignalPresent && spectrum.bands.isNotEmpty()) {
+                val bandIdx = ((i * spectrum.bands.size) / barCount.coerceAtLeast(1))
+                    .coerceIn(0, spectrum.bands.lastIndex)
+                (spectrum.bands[bandIdx] * 0.78f + harmonic * 0.22f).coerceIn(0f, 1f)
+            } else {
+                harmonic
+            }
+            val fraction = (0.22f + 0.78f * liveEnergy * playMix).coerceIn(0.20f, 1f)
             val barHeight = size.height * fraction
             val left = i * (barWidth + spacing)
             drawRoundRect(
@@ -235,6 +244,7 @@ fun LiveSpectrumBars(
 fun AnimatedSegmentedProgressStrip(
     progressFraction: Float,
     isPlaying: Boolean,
+    spectrum: AudioSpectrumSnapshot = AudioSpectrumSnapshot.SILENT,
     accentColor: Color = MaterialTheme.colorScheme.primary,
     secondaryColor: Color = MaterialTheme.colorScheme.tertiary,
     modifier: Modifier = Modifier,
@@ -262,14 +272,18 @@ fun AnimatedSegmentedProgressStrip(
         for (i in 0 until segments) {
             val pos = (i + 0.5f) / segments.toFloat()
             val isPlayed = pos <= clampedProgress || (i == 0 && clampedProgress > 0f)
-            val baseEnv = 0.45f + 0.55f * abs(sin(i * 0.72f))
+            val liveBand = if (spectrum.isSignalPresent && spectrum.bands.isNotEmpty()) {
+                spectrum.bands[(i * spectrum.bands.size) / segments]
+            } else {
+                0.45f + 0.55f * abs(sin(i * 0.72f))
+            }
             val pulseDist = abs(pos - shimmerSweep)
             val pulseBoost = if (isPlayed) {
                 activeMix * 0.42f * exp(-(pulseDist * pulseDist * 45f))
             } else {
                 0f
             }
-            val heightFrac = if (isPlayed) (0.55f + 0.45f * baseEnv + pulseBoost).coerceIn(0.4f, 1f) else 0.32f
+            val heightFrac = if (isPlayed) (0.50f + 0.50f * liveBand + pulseBoost).coerceIn(0.4f, 1f) else 0.32f
             val h = size.height * heightFrac
             val left = i * (segWidth + gap)
             val color = when {
@@ -297,6 +311,7 @@ fun AnimatedWaveformScrubber(
     durationMs: Long,
     isPlaying: Boolean,
     seedKey: String,
+    spectrum: AudioSpectrumSnapshot = AudioSpectrumSnapshot.SILENT,
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -404,8 +419,14 @@ fun AnimatedWaveformScrubber(
                 val centerFrac = (i + 0.5f) / count.toFloat()
                 val barCenterX = i * (barWidth + gap) + barWidth / 2f
                 val isPlayed = centerFrac <= effectiveFraction
+                val liveBandBoost = if (isPlayed && spectrum.isSignalPresent && spectrum.bands.isNotEmpty()) {
+                    val bandIdx = ((i * spectrum.bands.size) / count).coerceIn(0, spectrum.bands.lastIndex)
+                    0.82f + 0.42f * spectrum.bands[bandIdx]
+                } else {
+                    1f
+                }
                 val ripple = if (isPlayed) {
-                    1f + motionAmplitude * 0.22f * sin(wavePhase - i * 0.42f)
+                    (1f + motionAmplitude * 0.16f * sin(wavePhase - i * 0.42f)) * liveBandBoost
                 } else {
                     1f
                 }

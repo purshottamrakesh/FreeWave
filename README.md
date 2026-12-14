@@ -25,14 +25,14 @@
 
 ## ✨ Highlights & Planned Architecture
 
-> **Development Status:** FreeWave is actively being built in **8 modular, verified chunks**. **Chunks 1–3** are complete and verified on-device (Media3 background playback, isolated caches, rich notification artwork, animated waveform playing UI & custom sleep timer), and **Chunks 4–8** are on the roadmap.
+> **Development Status:** FreeWave is actively being built in **8 modular, verified chunks**. **Chunks 1–3** are complete and verified on-device, **Chunk 4** (Mid-Side spatial DSP, `DynamicsProcessing` 15-band EQ, AutoEQ `.txt` importer, Crossfade/Skip Silence & audio-reactive spectrum UI) is built and JVM-tested (`25/25` unit tests, awaiting final phone DSP check), and **Chunks 5–8** are on the roadmap.
 
 | Domain | Architecture & Capabilities | Status |
 | :--- | :--- | :---: |
 | **Liquid Glass UI** | AMOLED Dark & Dynamic Material You theming backed by **Haze `2.2.0`** real-time refraction/blur (`hazeGlass` / `hazeBlur`) + floating Dynamic-Island `MiniPlayerBar` & animated waveform scrubber | ✅ Done *(Chunks 1 & 3)* |
 | **Local Persistence** | **Room `2.8.5`** (`tracks`, `playlists`, ordered `playlist_track_cross_ref`, `eq_presets`, `search_history`, `play_history`) + **DataStore** settings & 6 built-in EQ/spatial profiles | ✅ Done *(Chunk 2)* |
 | **Media3 Playback & Caching** | `FreeWavePlaybackService` (`MediaSessionService` + `FreeWaveBitmapLoader` + `FreeWaveMediaNotificationProvider`), `FreeWaveDownloadService`, lazy `ResolvingDataSource` for `ytm://` URIs, isolated LRU stream cache vs. `NoOpCacheEvictor` offline downloads, `PlaybackController`, `SleepTimerController` (presets + Custom duration dialog) & Library local audio picker | ✅ Done *(Chunk 3)* |
-| **On-Device Audio DSP** | Custom **Mid-Side Stereo Widener + Binaural Crossfeed** `BaseAudioProcessor`, **15-band EQ** (`25 Hz – 16 kHz`) + 3-band MBC + Limiter via `DynamicsProcessing`, AutoEQ `.txt` importer, Skip Silence, Crossfade, ReplayGain/LUFS | 🚧 Next *(Chunk 4)* |
+| **On-Device Audio DSP** | Custom **Mid-Side Stereo Widener + Binaural Crossfeed + 12-Band PCM Spectrum** `SpatialAudioProcessor`, **15-band EQ** (`25 Hz – 16 kHz`) + 3-band MBC + Limiter via `DynamicsProcessing`, `AutoEqParser`, Skip Silence, Crossfade, ReplayGain/LUFS, `SpatializerHelper` & interactive `AudioDspSheet` | 🧪 Built & JVM-Tested *(Chunk 4)* |
 | **Hybrid YouTube Music** | Ktor `InnerTube` browse/search + `NewPipeExtractor` deciphering + on-device WebView `poToken` fallback | ⏳ Planned *(Chunk 5)* |
 | **Account & Playlist Sync** | YTM session cookie sync (`SAPISIDHASH`) + **$0 Spotify import** (public URL embed parser + Exportify CSV/JSON + fuzzy YTM track matcher) | ⏳ Planned *(Chunk 6)* |
 | **Rich Media Now Playing** | Time-synced `.lrc` lyrics (`LRCLIB`), dynamic `Palette` gradients, AGSL `RuntimeShader` refraction, seamless Audio ↔ Music Video switching | ⏳ Planned *(Chunk 7)* |
@@ -47,7 +47,7 @@ Detailed technical specifications for every phase live in [docs/IMPLEMENTATION_P
 - [x] **Chunk 1:** Project Scaffold, AGP 9.1.1 / SDK 37 Setup, Permissions & Liquid Glass Shell
 - [x] **Chunk 2:** Room `2.8.5` Database, DAOs, Repositories, Built-in EQ Presets, DataStore & Robolectric Tests
 - [x] **Chunk 3:** Media3 Playback Engine, Isolated Stream/Download Caches, Rich Artwork Notification, Animated Waveform Playing UI & Custom Sleep Timer *(17/17 JVM unit tests + live phone verification passing on Android 16)*
-- [ ] **Chunk 4:** Audio DSP Engine (Mid-Side Spatializer, `DynamicsProcessing` 15-Band EQ, AutoEQ, Crossfade)
+- [ ] **Chunk 4:** Audio DSP Engine (Mid-Side Spatializer, `DynamicsProcessing` 15-Band EQ, AutoEQ, Crossfade & Live Spectrum UI) *(code + 25/25 JVM unit tests complete; final live phone DSP audio check pending)*
 - [ ] **Chunk 5:** Hybrid YouTube Music (`InnerTube` + `NewPipeExtractor` + `poToken`)
 - [ ] **Chunk 6:** Account Integrations (YTM Cookie Sync + Key-Free Spotify URL/CSV Import)
 - [ ] **Chunk 7:** Synced Lyrics (`LRCLIB`), Music Video Toggle & AGSL Liquid Glass Now Playing

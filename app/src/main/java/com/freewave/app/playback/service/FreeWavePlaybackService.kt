@@ -1,6 +1,7 @@
 package com.freewave.app.playback.service
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.annotation.OptIn
@@ -8,8 +9,14 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
@@ -18,9 +25,14 @@ import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.freewave.app.MainActivity
+import com.freewave.app.data.preferences.PreferencesRepository
 import com.freewave.app.data.repository.LibraryRepository
 import com.freewave.app.playback.RepeatMode
 import com.freewave.app.playback.SleepTimerStateHolder
+import com.freewave.app.playback.dsp.AudioEffectsController
+import com.freewave.app.playback.dsp.CrossfadeRampController
+import com.freewave.app.playback.dsp.SpatialAudioProcessor
+import com.freewave.app.playback.dsp.computeReplayGainLinear
 import com.freewave.app.playback.source.PlaybackDataSourceFactory
 import com.freewave.app.playback.toMediaItem
 import com.freewave.app.playback.toPlaybackTrack
@@ -47,21 +59,54 @@ class FreeWavePlaybackService : MediaSessionService() {
     @Inject
     lateinit var sleepTimerStateHolder: SleepTimerStateHolder
 
+    @Inject
+    lateinit var preferencesRepository: PreferencesRepository
+
+    @Inject
+    lateinit var spatialAudioProcessor: SpatialAudioProcessor
+
+    @Inject
+    lateinit var audioEffectsController: AudioEffectsController
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaSession: MediaSession? = null
+    private var crossfadeRampController: CrossfadeRampController? = null
+
+    @Volatile
+    private var currentTrackLoudnessDb: Float? = null
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
         setMediaNotificationProvider(FreeWaveMediaNotificationProvider(this, sleepTimerStateHolder))
 
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink {
+                val silenceProcessor = SilenceSkippingAudioProcessor()
+                val processorChain = DefaultAudioSink.DefaultAudioProcessorChain(
+                    arrayOf(spatialAudioProcessor),
+                    silenceProcessor,
+                    SonicAudioProcessor(),
+                )
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(true)
+                    .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
+                    .setAudioProcessorChain(processorChain)
+                    .build()
+            }
+        }
+
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        val player = ExoPlayer.Builder(this)
+        val player = ExoPlayer.Builder(this, renderersFactory)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -70,14 +115,51 @@ class FreeWavePlaybackService : MediaSessionService() {
             )
             .build()
 
+        if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+            audioEffectsController.attachToSession(player.audioSessionId)
+        }
+
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioSessionIdChanged(
+                eventTime: AnalyticsListener.EventTime,
+                audioSessionId: Int,
+            ) {
+                audioEffectsController.attachToSession(audioSessionId)
+            }
+        })
+
+        val crossfadeController = CrossfadeRampController(
+            scope = mainScope,
+            spatialAudioProcessor = spatialAudioProcessor,
+        ).also { crossfadeRampController = it }
+
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    crossfadeController.onMediaItemAutoTransition(player)
+                }
                 val trackId = mediaItem?.mediaId ?: return
                 serviceScope.launch {
                     val existing = libraryRepository.observeTrack(trackId).first()
+                    currentTrackLoudnessDb = existing?.loudnessDb
+                    val prefs = preferencesRepository.preferences.first()
+                    spatialAudioProcessor.updateReplayGainLinear(
+                        computeReplayGainLinear(
+                            trackLoudnessDb = existing?.loudnessDb,
+                            targetLufs = prefs.replayGainTargetLufs,
+                            enabled = prefs.replayGainEnabled,
+                        ),
+                    )
                     if (existing != null) {
                         libraryRepository.recordPlay(existing)
                     }
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                crossfadeController.onIsPlayingChanged(player, isPlaying)
+                if (!isPlaying) {
+                    spatialAudioProcessor.resetSpectrumToSilent()
                 }
             }
 
@@ -107,6 +189,7 @@ class FreeWavePlaybackService : MediaSessionService() {
             .setCallback(SessionCallback())
             .build()
 
+        observePreferences(player, crossfadeController)
         observeSleepTimerNotificationUpdates()
     }
 
@@ -122,6 +205,10 @@ class FreeWavePlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        crossfadeRampController?.stopAndReset()
+        crossfadeRampController = null
+        audioEffectsController.release()
+        spatialAudioProcessor.resetSpectrumToSilent()
         mainScope.cancel()
         serviceScope.cancel()
         mediaSession?.run {
@@ -130,6 +217,26 @@ class FreeWavePlaybackService : MediaSessionService() {
             mediaSession = null
         }
         super.onDestroy()
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun observePreferences(
+        player: ExoPlayer,
+        crossfadeController: CrossfadeRampController,
+    ) {
+        mainScope.launch {
+            preferencesRepository.preferences.collect { prefs ->
+                player.skipSilenceEnabled = prefs.skipSilence
+                crossfadeController.setCrossfadeMs(prefs.crossfadeMs, player)
+                spatialAudioProcessor.updateReplayGainLinear(
+                    computeReplayGainLinear(
+                        trackLoudnessDb = currentTrackLoudnessDb,
+                        targetLufs = prefs.replayGainTargetLufs,
+                        enabled = prefs.replayGainEnabled,
+                    ),
+                )
+            }
+        }
     }
 
     @OptIn(UnstableApi::class)

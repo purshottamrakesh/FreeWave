@@ -1,6 +1,8 @@
 package com.freewave.app.ui.playback
 
+import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.freewave.app.data.local.entity.TrackEntity
@@ -12,8 +14,12 @@ import com.freewave.app.playback.PlaybackTrack
 import com.freewave.app.playback.PlaybackUiState
 import com.freewave.app.playback.SleepTimerController
 import com.freewave.app.playback.cache.CacheHolder
+import com.freewave.app.playback.dsp.AudioDspController
+import com.freewave.app.playback.dsp.AudioDspUiState
+import com.freewave.app.playback.dsp.AudioSpectrumSnapshot
 import com.freewave.app.playback.toPlaybackTrack
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -31,14 +37,18 @@ data class CacheStats(
 
 @HiltViewModel
 class PlaybackViewModel @Inject constructor(
+    @param:ApplicationContext private val context: Context,
     private val playbackController: PlaybackController,
     private val sleepTimerController: SleepTimerController,
     private val libraryRepository: LibraryRepository,
     private val localAudioMetadataReader: LocalAudioMetadataReader,
     private val cacheHolder: CacheHolder,
+    private val audioDspController: AudioDspController,
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.state
+    val dspState: StateFlow<AudioDspUiState> = audioDspController.uiState
+    val spectrumState: StateFlow<AudioSpectrumSnapshot> = audioDspController.spectrum
 
     val localTracks: StateFlow<List<TrackEntity>> = libraryRepository
         .observeTracksBySource(TrackSource.LOCAL)
@@ -109,6 +119,58 @@ class PlaybackViewModel @Inject constructor(
     fun startCustomSleepTimer(durationMs: Long) = sleepTimerController.startDurationMs(durationMs)
 
     fun cancelSleepTimer() = sleepTimerController.cancel()
+
+    fun selectEqPreset(presetId: String) = audioDspController.selectPreset(presetId)
+
+    fun updateEqBand(bandIndex: Int, gainDb: Float) = audioDspController.updateDraftBand(bandIndex, gainDb)
+
+    fun updatePreAmp(preAmpDb: Float) = audioDspController.updateDraftPreAmp(preAmpDb)
+
+    fun updateSpatialParams(width: Float, crossfeed: Float) =
+        audioDspController.updateDraftSpatial(width, crossfeed)
+
+    fun commitEqChanges() = audioDspController.commitDraftChanges()
+
+    fun setCompressorEnabled(enabled: Boolean) = audioDspController.setCompressorEnabled(enabled)
+
+    fun saveEqPresetAs(name: String) = audioDspController.savePresetAs(name)
+
+    fun deleteCustomEqPreset(presetId: String) = audioDspController.deleteCustomPreset(presetId)
+
+    fun resetEqToFlat() = audioDspController.resetActiveToFlat()
+
+    fun clearDspBanner() = audioDspController.clearBanner()
+
+    fun setSkipSilence(enabled: Boolean) = audioDspController.setSkipSilence(enabled)
+
+    fun setCrossfadeMs(crossfadeMs: Int) = audioDspController.setCrossfadeMs(crossfadeMs)
+
+    fun setReplayGain(enabled: Boolean, targetLufs: Float) = audioDspController.setReplayGain(enabled, targetLufs)
+
+    fun importAutoEqUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val fileName = resolveFileName(uri) ?: "AutoEQ Profile"
+            val text = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            if (text.isNullOrBlank()) {
+                audioDspController.importAutoEqContent(fileName, "")
+            } else {
+                audioDspController.importAutoEqContent(fileName, text)
+            }
+        }
+    }
+
+    private fun resolveFileName(uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) cursor.getString(idx) else null
+            } else {
+                null
+            }
+        } ?: uri.lastPathSegment
+    }.getOrNull()
 
     fun refreshCacheStats() {
         viewModelScope.launch(Dispatchers.IO) {

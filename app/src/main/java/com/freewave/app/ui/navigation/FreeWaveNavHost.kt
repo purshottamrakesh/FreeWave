@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -88,6 +90,9 @@ import com.freewave.app.data.local.entity.TrackEntity
 import com.freewave.app.playback.PlaybackTrack
 import com.freewave.app.playback.PlaybackUiState
 import com.freewave.app.playback.RepeatMode
+import com.freewave.app.playback.dsp.AudioDspUiState
+import com.freewave.app.playback.dsp.AudioSpectrumSnapshot
+import com.freewave.app.ui.dsp.AudioDspSheetContent
 import com.freewave.app.ui.playback.AnimatedSegmentedProgressStrip
 import com.freewave.app.ui.playback.AnimatedWaveformScrubber
 import com.freewave.app.ui.playback.CacheStats
@@ -127,6 +132,8 @@ fun FreeWaveShell(
     viewModel: PlaybackViewModel = hiltViewModel(),
 ) {
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+    val dspState by viewModel.dspState.collectAsStateWithLifecycle()
+    val spectrum by viewModel.spectrumState.collectAsStateWithLifecycle()
     val localTracks by viewModel.localTracks.collectAsStateWithLifecycle()
     val cacheStats by viewModel.cacheStats.collectAsStateWithLifecycle()
 
@@ -149,8 +156,18 @@ fun FreeWaveShell(
         }
     }
 
+    val autoEqPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.importAutoEqUri(uri)
+        }
+    }
+
     FreeWaveShellContent(
         playbackState = playbackState,
+        dspState = dspState,
+        spectrum = spectrum,
         localTracks = localTracks,
         cacheStats = cacheStats,
         onPickLocalAudio = { audioPickerLauncher.launch(arrayOf("audio/*")) },
@@ -169,6 +186,20 @@ fun FreeWaveShell(
         onStartCustomSleepTimer = viewModel::startCustomSleepTimer,
         onCancelSleepTimer = viewModel::cancelSleepTimer,
         onClearStreamCache = viewModel::clearStreamCache,
+        onSelectEqPreset = viewModel::selectEqPreset,
+        onUpdateEqBand = viewModel::updateEqBand,
+        onUpdatePreAmp = viewModel::updatePreAmp,
+        onUpdateSpatialParams = viewModel::updateSpatialParams,
+        onCommitEqChanges = viewModel::commitEqChanges,
+        onSetCompressorEnabled = viewModel::setCompressorEnabled,
+        onSaveEqPresetAs = viewModel::saveEqPresetAs,
+        onDeleteCustomEqPreset = viewModel::deleteCustomEqPreset,
+        onResetEqToFlat = viewModel::resetEqToFlat,
+        onImportAutoEq = { autoEqPickerLauncher.launch(arrayOf("text/*", "*/*")) },
+        onDismissDspBanner = viewModel::clearDspBanner,
+        onSetSkipSilence = viewModel::setSkipSilence,
+        onSetCrossfadeMs = viewModel::setCrossfadeMs,
+        onSetReplayGain = viewModel::setReplayGain,
     )
 }
 
@@ -176,6 +207,8 @@ fun FreeWaveShell(
 @Composable
 fun FreeWaveShellContent(
     playbackState: PlaybackUiState,
+    dspState: AudioDspUiState = AudioDspUiState(),
+    spectrum: AudioSpectrumSnapshot = AudioSpectrumSnapshot.SILENT,
     localTracks: List<TrackEntity>,
     cacheStats: CacheStats,
     onPickLocalAudio: () -> Unit,
@@ -194,12 +227,27 @@ fun FreeWaveShellContent(
     onStartCustomSleepTimer: (Long) -> Unit,
     onCancelSleepTimer: () -> Unit,
     onClearStreamCache: () -> Unit,
+    onSelectEqPreset: (String) -> Unit = {},
+    onUpdateEqBand: (Int, Float) -> Unit = { _, _ -> },
+    onUpdatePreAmp: (Float) -> Unit = {},
+    onUpdateSpatialParams: (Float, Float) -> Unit = { _, _ -> },
+    onCommitEqChanges: () -> Unit = {},
+    onSetCompressorEnabled: (Boolean) -> Unit = {},
+    onSaveEqPresetAs: (String) -> Unit = {},
+    onDeleteCustomEqPreset: (String) -> Unit = {},
+    onResetEqToFlat: () -> Unit = {},
+    onImportAutoEq: () -> Unit = {},
+    onDismissDspBanner: () -> Unit = {},
+    onSetSkipSilence: (Boolean) -> Unit = {},
+    onSetCrossfadeMs: (Int) -> Unit = {},
+    onSetReplayGain: (Boolean, Float) -> Unit = { _, _ -> },
 ) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
     val hazeState = rememberHazeState()
     var showPlayerSheet by remember { mutableStateOf(false) }
+    var showEqSheet by remember { mutableStateOf(false) }
     val artworkById = remember(localTracks) { localTracks.associate { it.id to it.artworkUrl } }
 
     Scaffold(
@@ -208,6 +256,7 @@ fun FreeWaveShellContent(
             Column {
                 MiniPlayerBar(
                     playbackState = playbackState,
+                    spectrum = spectrum,
                     resolvedArtworkUri = playbackState.currentTrack?.let { it.artworkUri ?: artworkById[it.id] },
                     hazeState = hazeState,
                     onClick = { showPlayerSheet = true },
@@ -278,8 +327,10 @@ fun FreeWaveShellContent(
                 composable(TopRoute.Settings.route) {
                     SettingsCacheScreen(
                         cacheStats = cacheStats,
+                        dspState = dspState,
                         contentPadding = innerPadding,
                         onClearStreamCache = onClearStreamCache,
+                        onOpenAudioDsp = { showEqSheet = true },
                     )
                 }
             }
@@ -294,6 +345,8 @@ fun FreeWaveShellContent(
         ) {
             NowPlayingSheetContent(
                 playbackState = playbackState,
+                spectrum = spectrum,
+                activePresetName = dspState.effectivePreset.name,
                 artworkById = artworkById,
                 onTogglePlayPause = onTogglePlayPause,
                 onSkipNext = onSkipNext,
@@ -306,6 +359,34 @@ fun FreeWaveShellContent(
                 onStartSleepTimer = onStartSleepTimer,
                 onStartCustomSleepTimer = onStartCustomSleepTimer,
                 onCancelSleepTimer = onCancelSleepTimer,
+                onOpenAudioDsp = { showEqSheet = true },
+            )
+        }
+    }
+
+    if (showEqSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showEqSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            AudioDspSheetContent(
+                dspState = dspState,
+                spectrum = spectrum,
+                onSelectPreset = onSelectEqPreset,
+                onUpdateBand = onUpdateEqBand,
+                onUpdatePreAmp = onUpdatePreAmp,
+                onUpdateSpatialParams = onUpdateSpatialParams,
+                onCommitChanges = onCommitEqChanges,
+                onSetCompressorEnabled = onSetCompressorEnabled,
+                onSavePresetAs = onSaveEqPresetAs,
+                onDeleteCustomPreset = onDeleteCustomEqPreset,
+                onResetToFlat = onResetEqToFlat,
+                onImportAutoEq = onImportAutoEq,
+                onDismissBanner = onDismissDspBanner,
+                onSetSkipSilence = onSetSkipSilence,
+                onSetCrossfadeMs = onSetCrossfadeMs,
+                onSetReplayGain = onSetReplayGain,
             )
         }
     }
@@ -314,6 +395,7 @@ fun FreeWaveShellContent(
 @Composable
 private fun MiniPlayerBar(
     playbackState: PlaybackUiState,
+    spectrum: AudioSpectrumSnapshot,
     resolvedArtworkUri: String?,
     hazeState: HazeState,
     onClick: () -> Unit,
@@ -380,6 +462,7 @@ private fun MiniPlayerBar(
                     if (current != null) {
                         LiveSpectrumBars(
                             isPlaying = playbackState.isPlaying,
+                            spectrum = spectrum,
                             modifier = Modifier.size(width = 18.dp, height = 14.dp),
                         )
                     }
@@ -417,6 +500,7 @@ private fun MiniPlayerBar(
             AnimatedSegmentedProgressStrip(
                 progressFraction = progress,
                 isPlaying = playbackState.isPlaying,
+                spectrum = spectrum,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp)
@@ -536,9 +620,13 @@ private fun LibraryScreen(
 @Composable
 private fun SettingsCacheScreen(
     cacheStats: CacheStats,
+    dspState: AudioDspUiState,
     contentPadding: PaddingValues,
     onClearStreamCache: () -> Unit,
+    onOpenAudioDsp: () -> Unit,
 ) {
+    val preset = dspState.effectivePreset
+    val prefs = dspState.preferences
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -566,17 +654,30 @@ private fun SettingsCacheScreen(
         OutlinedButton(onClick = onClearStreamCache) {
             Text("Clear Stream Cache")
         }
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "15-Band EQ & Spatial DSP sheet arrives in Chunk 4.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+            text = "Audio DSP & Frequency Switcher",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
         )
+        Text(
+            text = "Active Profile: ${preset.name} • Width ${(preset.stereoWidth * 100f).toInt()}% • Crossfade ${if (prefs.crossfadeMs == 0) "Off" else "${prefs.crossfadeMs / 1000f}s"}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.78f),
+        )
+        Button(onClick = onOpenAudioDsp) {
+            Icon(Icons.Rounded.GraphicEq, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Open 15-Band EQ & Spatializer")
+        }
     }
 }
 
 @Composable
 private fun NowPlayingSheetContent(
     playbackState: PlaybackUiState,
+    spectrum: AudioSpectrumSnapshot,
+    activePresetName: String,
     artworkById: Map<String, String?>,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -589,6 +690,7 @@ private fun NowPlayingSheetContent(
     onStartSleepTimer: (Int) -> Unit,
     onStartCustomSleepTimer: (Long) -> Unit,
     onCancelSleepTimer: () -> Unit,
+    onOpenAudioDsp: () -> Unit,
 ) {
     val track = playbackState.currentTrack
     val resolvedArtwork = track?.let { it.artworkUri ?: artworkById[it.id] }
@@ -634,6 +736,7 @@ private fun NowPlayingSheetContent(
                     if (track != null) {
                         LiveSpectrumBars(
                             isPlaying = playbackState.isPlaying,
+                            spectrum = spectrum,
                             modifier = Modifier.size(width = 20.dp, height = 16.dp),
                         )
                     }
@@ -670,6 +773,7 @@ private fun NowPlayingSheetContent(
             durationMs = playbackState.durationMs,
             isPlaying = playbackState.isPlaying,
             seedKey = track?.id ?: "idle",
+            spectrum = spectrum,
             onSeekTo = onSeekTo,
         )
         Row(
@@ -789,11 +893,34 @@ private fun NowPlayingSheetContent(
             }
         }
 
-        Text(
-            text = "Queue (${playbackState.queue.size})",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Queue (${playbackState.queue.size})",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            AssistChip(
+                onClick = onOpenAudioDsp,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                label = {
+                    Text(
+                        text = "EQ • $activePresetName",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+            )
+        }
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
