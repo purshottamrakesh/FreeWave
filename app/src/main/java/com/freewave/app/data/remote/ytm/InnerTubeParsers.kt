@@ -380,6 +380,7 @@ object InnerTubeParsers {
         rawJson: String,
         sourceLabel: String,
         quality: StreamingQuality,
+        requestHeaders: Map<String, String> = emptyMap(),
     ): PlayerParseResult {
         val root = json.parseToJsonElement(rawJson).jsonObject
         val status = root.obj("playabilityStatus")?.str("status").orEmpty()
@@ -418,6 +419,7 @@ object InnerTubeParsers {
                 loudnessDb = audioConfigLoudness,
                 expiresAtMs = StreamFormatSelector.extractExpireEpochMs(directUrl),
                 sourceLabel = sourceLabel,
+                requestHeaders = requestHeaders,
             )
         }
 

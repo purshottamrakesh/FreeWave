@@ -7,6 +7,7 @@ import com.freewave.app.data.preferences.StreamingQuality
 import com.freewave.app.data.remote.ytm.InnerTubeApi
 import com.freewave.app.data.remote.ytm.InnerTubeClientProfile
 import com.freewave.app.data.remote.ytm.InnerTubeParsers
+import com.freewave.app.data.remote.ytm.SapisidHashUtil
 import kotlinx.coroutines.flow.first
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -20,7 +21,7 @@ class YtmStreamResolutionException(
 
 /**
  * Multi-client YouTube Music audio stream resolver:
- * 1. Direct InnerTube players (`IOS` -> `ANDROID` -> `ANDROID_VR`)
+ * 1. Direct InnerTube players (`IOS` -> `ANDROID` -> `ANDROID_VR`) with pre-flight HTTP 206 verification
  * 2. `NewPipeExtractor v0.27.0` cipher & throttling `n`-parameter deciphering fallback
  * 3. Refreshed `WebView` `poToken` + `visitorData` challenge retry (`WEB_REMIX` + `NewPipeExtractor`)
  */
@@ -30,19 +31,24 @@ class HybridYtmStreamProvider @Inject constructor(
     private val poTokenSource: PoTokenSource,
     private val fallbackExtractor: AudioFallbackExtractor,
     private val preferencesRepository: PreferencesRepository,
+    private val streamUrlProber: StreamUrlProber = StreamUrlProber { _, _ -> true },
 ) : YtmStreamProvider {
 
     private data class CachedStream(
-        val uri: Uri,
+        val resolved: ResolvedYtmStream,
         val expiresAtMs: Long,
     )
 
     private val cache = ConcurrentHashMap<Pair<String, StreamingQuality>, CachedStream>()
+    private val demotedProfilesUntilMs = ConcurrentHashMap<InnerTubeClientProfile, Long>()
 
     override suspend fun resolveStreamUri(videoId: String): Uri =
-        resolveStreamUri(videoId, forceHighQuality = false)
+        resolveStream(videoId, forceHighQuality = false).uri
 
-    override suspend fun resolveStreamUri(videoId: String, forceHighQuality: Boolean): Uri {
+    override suspend fun resolveStreamUri(videoId: String, forceHighQuality: Boolean): Uri =
+        resolveStream(videoId, forceHighQuality).uri
+
+    override suspend fun resolveStream(videoId: String, forceHighQuality: Boolean): ResolvedYtmStream {
         val quality = if (forceHighQuality) {
             StreamingQuality.HIGH
         } else {
@@ -54,7 +60,7 @@ class HybridYtmStreamProvider @Inject constructor(
         val now = System.currentTimeMillis()
         cache[cacheKey]?.let { entry ->
             if (now < entry.expiresAtMs) {
-                return entry.uri
+                return entry.resolved
             }
             cache.remove(cacheKey)
         }
@@ -62,30 +68,56 @@ class HybridYtmStreamProvider @Inject constructor(
         val errors = mutableListOf<String>()
         val visitorData = runCatching { innerTubeApi.getOrFetchVisitorData() }.getOrNull()
 
-        // Stage 1: Direct InnerTube clients (zero-JS & unthrottled audio/webm & audio/mp4).
-        val directProfiles = listOf(
+        // Stage 1: Direct InnerTube clients (VISIONOS first — serves full streams past 1 MiB without poToken;
+        // prefer non-demoted profiles first, keeping demoted as fallback).
+        val baseDirect = listOf(
+            InnerTubeClientProfile.VISIONOS,
             InnerTubeClientProfile.IOS,
             InnerTubeClientProfile.ANDROID,
             InnerTubeClientProfile.ANDROID_VR,
         )
-        for (profile in directProfiles) {
+        val orderedDirect = baseDirect.sortedBy { profile ->
+            val until = demotedProfilesUntilMs[profile] ?: 0L
+            if (now < until) 1 else 0
+        }
+
+        for (profile in orderedDirect) {
+            val profileVisitorData = runCatching { innerTubeApi.getOrFetchVisitorData(profile) }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: visitorData
             val direct = tryInnerTubePlayer(
                 videoId = videoId,
                 profile = profile,
-                visitorData = visitorData,
+                visitorData = profileVisitorData,
                 poToken = null,
                 quality = quality,
             )
             when (direct) {
-                is AttemptResult.Success -> return cacheAndReturn(cacheKey, direct.candidate)
+                is AttemptResult.Success -> {
+                    val candidate = direct.candidate
+                    if (streamUrlProber.isPlayable(candidate.url, candidate.requestHeaders)) {
+                        demotedProfilesUntilMs.remove(profile)
+                        Log.i(TAG, "Resolved $videoId via ${profile.clientName} (${candidate.bitrateKbps} kbps)")
+                        return cacheAndReturn(cacheKey, candidate)
+                    } else {
+                        demotedProfilesUntilMs[profile] = System.currentTimeMillis() + PROFILE_DEMOTE_MS
+                        errors += "${profile.clientName}: URL rejected on HTTP probe"
+                    }
+                }
                 is AttemptResult.Failure -> errors += "${profile.clientName}: ${direct.reason}"
             }
         }
 
         // Stage 2: NewPipeExtractor (handles signatureCipher + Rhino JS `n`-param deciphering).
         val newPipeCandidate = tryNewPipe(videoId, quality, errors)
-        if (newPipeCandidate != null) {
+        if (newPipeCandidate != null &&
+            streamUrlProber.isPlayable(newPipeCandidate.url, newPipeCandidate.requestHeaders)
+        ) {
+            Log.i(TAG, "Resolved $videoId via NewPipeExtractor (${newPipeCandidate.bitrateKbps} kbps)")
             return cacheAndReturn(cacheKey, newPipeCandidate)
+        } else if (newPipeCandidate != null) {
+            errors += "NewPipeExtractor: URL rejected on HTTP probe"
         }
 
         // Stage 3: Generate / refresh BotGuard poToken + visitorData and retry WEB_REMIX + NewPipe.
@@ -99,12 +131,22 @@ class HybridYtmStreamProvider @Inject constructor(
                 quality = quality,
             )
             when (webAttempt) {
-                is AttemptResult.Success -> return cacheAndReturn(cacheKey, webAttempt.candidate)
+                is AttemptResult.Success -> {
+                    val candidate = webAttempt.candidate
+                    if (streamUrlProber.isPlayable(candidate.url, candidate.requestHeaders)) {
+                        Log.i(TAG, "Resolved $videoId via WEB_REMIX+poToken")
+                        return cacheAndReturn(cacheKey, candidate)
+                    } else {
+                        errors += "WEB_REMIX+poToken: URL rejected on HTTP probe"
+                    }
+                }
                 is AttemptResult.Failure -> errors += "WEB_REMIX+poToken: ${webAttempt.reason}"
             }
 
             val newPipeRetry = tryNewPipe(videoId, quality, errors)
-            if (newPipeRetry != null) {
+            if (newPipeRetry != null &&
+                streamUrlProber.isPlayable(newPipeRetry.url, newPipeRetry.requestHeaders)
+            ) {
                 return cacheAndReturn(cacheKey, newPipeRetry)
             }
         } else {
@@ -140,7 +182,21 @@ class HybridYtmStreamProvider @Inject constructor(
                 visitorData = visitorData,
                 poToken = poToken,
             )
-            when (val parsed = InnerTubeParsers.parsePlayerAudioCandidates(raw, profile.clientName, quality)) {
+            val headers = buildMap {
+                put("User-Agent", profile.userAgent)
+                if (profile.sendBrowserOrigin) {
+                    put("Origin", SapisidHashUtil.YTM_ORIGIN)
+                    put("Referer", "${SapisidHashUtil.YTM_ORIGIN}/")
+                }
+            }
+            when (
+                val parsed = InnerTubeParsers.parsePlayerAudioCandidates(
+                    rawJson = raw,
+                    sourceLabel = profile.clientName,
+                    quality = quality,
+                    requestHeaders = headers,
+                )
+            ) {
                 is InnerTubeParsers.PlayerParseResult.Success -> AttemptResult.Success(parsed.selected)
                 is InnerTubeParsers.PlayerParseResult.CipherRequired -> AttemptResult.Failure(parsed.reason)
                 is InnerTubeParsers.PlayerParseResult.Error -> AttemptResult.Failure("${parsed.status}: ${parsed.reason}")
@@ -170,14 +226,17 @@ class HybridYtmStreamProvider @Inject constructor(
     private fun cacheAndReturn(
         key: Pair<String, StreamingQuality>,
         candidate: AudioStreamCandidate,
-    ): Uri {
-        val uri = Uri.parse(candidate.url)
+    ): ResolvedYtmStream {
+        val resolved = ResolvedYtmStream(
+            uri = Uri.parse(candidate.url),
+            requestHeaders = candidate.requestHeaders,
+        )
         val expiresAtMs = StreamFormatSelector.computeExpirationMs(
             url = candidate.url,
             explicitExpiresAtMs = candidate.expiresAtMs,
         )
-        cache[key] = CachedStream(uri = uri, expiresAtMs = expiresAtMs)
-        return uri
+        cache[key] = CachedStream(resolved = resolved, expiresAtMs = expiresAtMs)
+        return resolved
     }
 
     private sealed interface AttemptResult {
@@ -187,5 +246,6 @@ class HybridYtmStreamProvider @Inject constructor(
 
     companion object {
         private const val TAG = "HybridYtmStreamProvider"
+        private const val PROFILE_DEMOTE_MS = 5 * 60 * 1000L
     }
 }

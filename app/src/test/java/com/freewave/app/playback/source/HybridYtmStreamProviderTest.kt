@@ -13,8 +13,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,12 +57,12 @@ class HybridYtmStreamProviderTest {
     }
 
     @Test
-    fun resolvesDirectIosFirstAndRespectsCacheAndInvalidation() = runBlocking {
+    fun resolvesDirectVisionOsFirstAndRespectsCacheAndInvalidation() = runBlocking {
         var playerCalls = 0
         val fakeApi = FakeInnerTubeApi { _, profile, _ ->
             playerCalls++
-            assertEquals(InnerTubeClientProfile.IOS, profile)
-            directOkPlayerJson("https://cdn.example/ios_direct.opus?expire=2000000000")
+            assertEquals(InnerTubeClientProfile.VISIONOS, profile)
+            directOkPlayerJson("https://cdn.example/visionos_direct.opus?expire=2000000000")
         }
         var newPipeCalls = 0
         val fakeNewPipe = AudioFallbackExtractor {
@@ -67,7 +75,7 @@ class HybridYtmStreamProviderTest {
 
         val first = provider.resolveStreamUri("vid_direct")
         val second = provider.resolveStreamUri("vid_direct")
-        assertEquals("https://cdn.example/ios_direct.opus?expire=2000000000", first.toString())
+        assertEquals("https://cdn.example/visionos_direct.opus?expire=2000000000", first.toString())
         assertEquals(first, second)
         assertEquals(1, playerCalls)
         assertEquals(0, newPipeCalls)
@@ -78,7 +86,7 @@ class HybridYtmStreamProviderTest {
     }
 
     @Test
-    fun fallsBackFromBlockedIosToAndroidClient() = runBlocking {
+    fun fallsBackFromBlockedVisionOsToAndroidClient() = runBlocking {
         val attemptedProfiles = mutableListOf<InnerTubeClientProfile>()
         val fakeApi = FakeInnerTubeApi { _, profile, _ ->
             attemptedProfiles += profile
@@ -97,7 +105,10 @@ class HybridYtmStreamProviderTest {
 
         val uri = provider.resolveStreamUri("vid_android_fallback")
         assertEquals("https://cdn.example/android_fallback.opus?expire=2000000000", uri.toString())
-        assertEquals(listOf(InnerTubeClientProfile.IOS, InnerTubeClientProfile.ANDROID), attemptedProfiles)
+        assertEquals(
+            listOf(InnerTubeClientProfile.VISIONOS, InnerTubeClientProfile.IOS, InnerTubeClientProfile.ANDROID),
+            attemptedProfiles,
+        )
     }
 
     @Test
@@ -153,6 +164,106 @@ class HybridYtmStreamProviderTest {
 
         assertEquals(true, forceRefreshed)
         assertEquals("https://cdn.example/web_remix_potoken.opus?expire=2000000000", uri.toString())
+    }
+
+    @Test
+    fun demotesClientWhenHttpProbeRejectsUrlAndFallsBackToWorkingClient() = runBlocking {
+        val fakeApi = FakeInnerTubeApi { _, profile, _ ->
+            when (profile) {
+                InnerTubeClientProfile.VISIONOS -> directOkPlayerJson("https://cdn.example/visionos_403.opus?expire=2000000000")
+                InnerTubeClientProfile.IOS -> directOkPlayerJson("https://cdn.example/ios_403.opus?expire=2000000000")
+                InnerTubeClientProfile.ANDROID -> directOkPlayerJson("https://cdn.example/android_206.opus?expire=2000000000")
+                else -> """{ "playabilityStatus": { "status": "ERROR" } }"""
+            }
+        }
+        val prober = StreamUrlProber { url, headers ->
+            url.contains("android_206") && headers["User-Agent"] == InnerTubeClientProfile.ANDROID.userAgent
+        }
+        val provider = HybridYtmStreamProvider(
+            innerTubeApi = fakeApi,
+            poTokenSource = PoTokenSource { null },
+            fallbackExtractor = AudioFallbackExtractor { emptyList() },
+            preferencesRepository = prefsRepo,
+            streamUrlProber = prober,
+        )
+
+        val resolved = provider.resolveStream("vid_probe_demote", forceHighQuality = true)
+        assertEquals("https://cdn.example/android_206.opus?expire=2000000000", resolved.uri.toString())
+        assertEquals(InnerTubeClientProfile.ANDROID.userAgent, resolved.requestHeaders["User-Agent"])
+    }
+
+    @Test
+    fun okHttpStreamUrlProberRejectsUrlsBlockedAtOneMibAndAcceptsFullStreams() = runBlocking {
+        val requestedRanges = mutableListOf<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor(
+                Interceptor { chain ->
+                    val req = chain.request()
+                    val range = req.header("Range").orEmpty()
+                    requestedRanges += "${req.url.encodedPath}:$range"
+                    val isBeyondOneMib = range.startsWith("bytes=1048576-")
+                    val builder = Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                    when {
+                        req.url.encodedPath.contains("truncated") && isBeyondOneMib ->
+                            builder.code(403).message("Forbidden")
+                                .body(ByteArray(0).toResponseBody("text/plain".toMediaType()))
+                        req.url.encodedPath.contains("small") ->
+                            builder.code(206).message("Partial Content")
+                                .header("Content-Range", "bytes 0-1023/524288")
+                                .body(ByteArray(1024).toResponseBody("audio/webm".toMediaType()))
+                        else ->
+                            builder.code(206).message("Partial Content")
+                                .header(
+                                    "Content-Range",
+                                    if (isBeyondOneMib) "bytes 1048576-1049599/6142976" else "bytes 0-1023/6142976",
+                                )
+                                .body(ByteArray(1024).toResponseBody("audio/webm".toMediaType()))
+                    }.build()
+                },
+            )
+            .build()
+
+        val prober = OkHttpStreamUrlProber(client)
+        assertFalse(prober.isPlayable("https://cdn.example/truncated", mapOf("User-Agent" to "UA")))
+        assertTrue(prober.isPlayable("https://cdn.example/full", mapOf("User-Agent" to "UA")))
+        assertTrue(prober.isPlayable("https://cdn.example/small", mapOf("User-Agent" to "UA")))
+        assertTrue(requestedRanges.contains("/small:bytes=0-1023"))
+        assertFalse(requestedRanges.contains("/small:bytes=1048576-1049599"))
+
+        val queryProbed = mutableListOf<String>()
+        val gvClient = OkHttpClient.Builder()
+            .addInterceptor(
+                Interceptor { chain ->
+                    val req = chain.request()
+                    queryProbed += "${req.url}|header=${req.header("Range")}"
+                    val qRange = req.url.queryParameter("range").orEmpty()
+                    val block = req.url.host.contains("blocked") && qRange.startsWith("1048576-")
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(if (block) 403 else 200)
+                        .message(if (block) "Forbidden" else "OK")
+                        .body(ByteArray(if (block) 0 else 1024).toResponseBody("audio/webm".toMediaType()))
+                        .build()
+                },
+            )
+            .build()
+        val gvProber = OkHttpStreamUrlProber(gvClient)
+        assertFalse(
+            gvProber.isPlayable(
+                "https://rr1---blocked.googlevideo.com/videoplayback?itag=251&clen=4156284",
+                mapOf("User-Agent" to "UA"),
+            ),
+        )
+        assertTrue(
+            gvProber.isPlayable(
+                "https://rr1---ok.googlevideo.com/videoplayback?itag=251&clen=4156284",
+                mapOf("User-Agent" to "UA"),
+            ),
+        )
+        assertTrue(queryProbed.any { it.contains("range=1048576-1049599|header=null") })
     }
 
     @Test(expected = YtmStreamResolutionException::class)

@@ -25,7 +25,7 @@
 
 ## ✨ Highlights & Planned Architecture
 
-> **Development Status:** FreeWave is actively being built in **8 modular, verified chunks**. **Chunks 1–6** are implemented (Chunks 1–4 live-verified on device; Chunks 5–6 compiled & JVM-tested across **49 unit tests**, ready for combined live USB phone verification), and **Chunks 7–8** are on the roadmap.
+> **Development Status:** FreeWave is actively being built in **8 modular, verified chunks**. **Chunks 1–6** are complete and **live-verified on physical Android 16 hardware** (`53/53` JVM unit tests passing across 14 suites), and **Chunks 7–8** are on the roadmap.
 
 | Domain | Architecture & Capabilities | Status |
 | :--- | :--- | :---: |
@@ -33,9 +33,9 @@
 | **Local Persistence** | **Room `2.8.5`** (`tracks`, `playlists`, ordered `playlist_track_cross_ref`, `eq_presets`, `search_history`, `play_history`) + **DataStore** settings & 6 built-in EQ/spatial profiles | ✅ Done *(Chunk 2)* |
 | **Media3 Playback & Caching** | `FreeWavePlaybackService` (`MediaSessionService` + `FreeWaveBitmapLoader` + `FreeWaveMediaNotificationProvider`), `FreeWaveDownloadService`, lazy `ResolvingDataSource` for `ytm://` URIs, isolated LRU stream cache vs. `NoOpCacheEvictor` offline downloads, `PlaybackController`, `SleepTimerController` (presets + Custom duration dialog) & Library local audio picker | ✅ Done *(Chunk 3)* |
 | **On-Device Audio DSP** | Custom **Mid-Side Stereo Widener + Binaural Crossfeed + 12-Band PCM Spectrum** `SpatialAudioProcessor`, **15-band EQ** (`25 Hz – 16 kHz`) + 3-band MBC + Limiter via `DynamicsProcessing`, `AutoEqParser`, Skip Silence, Crossfade, ReplayGain/LUFS, `SpatializerHelper` & interactive `AudioDspSheet` | ✅ Done *(Chunk 4)* |
-| **Hybrid YouTube Music** | Ktor `InnerTubeClient` (`WEB_REMIX` browse/search/next + `IOS`/`ANDROID`/`ANDROID_VR` multi-client player) + `NewPipeExtractor v0.27.0` cipher/`n`-param deciphering + on-device `WebView` `AndroidPoTokenSource` + `YtmHomeScreen`/`YtmSearchScreen`/`YtmBrowseDetailScreen` & radio queue | ✅ Built & JVM-Tested *(Chunk 5)* |
-| **Account & Playlist Sync** | Keystore-encrypted YTM cookie sync (`SAPISIDHASH` + Liked Music/Playlists) + **$0 Spotify import** (`__NEXT_DATA__` public URL parser + Exportify CSV / GDPR JSON + fuzzy YTM matcher & swap review) | ✅ Built & JVM-Tested *(Chunk 6)* |
-| **Offline Downloads & Network Resilience** | Always-highest-bitrate offline downloads via `DownloadManager` (4 parallel workers) + automatic export to `Music/FreeWave` phone storage, HTTP/2 OkHttp pooling & `ConnectivityManager` seamless Wi-Fi ↔ 5G switch recovery | ✅ Built & JVM-Tested *(Chunk 6 + Early 8)* |
+| **Hybrid YouTube Music** | Ktor `InnerTubeClient` (`WEB_REMIX` browse/search/next + `VISIONOS`/`IOS`/`ANDROID`/`ANDROID_VR` players + per-profile `visitorData`), `NewPipeExtractor v0.27.0`, `OkHttpStreamUrlProber` (`1 MiB` cliff probe), `ChunkedRangeDataSource` (`512 KB` `&range=` chunking), `AndroidPoTokenSource` & `YtmHomeScreen`/`YtmSearchScreen`/`YtmBrowseDetailScreen` | ✅ Done *(Chunk 5)* |
+| **Account & Playlist Sync** | Keystore-encrypted YTM cookie sync (`SAPISIDHASH`, `YtmLoginWebViewDialog`, Liked Music/Playlists) + **$0 Spotify import** (`__NEXT_DATA__` public URL parser + Exportify CSV / GDPR JSON + fuzzy YTM matcher & swap review) | ✅ Done *(Chunk 6)* |
+| **Offline Downloads & Network Resilience** | Always-highest-bitrate offline downloads via `DownloadManager` (4 parallel workers), lossless WebM Opus → `.ogg` `MediaStore` export to `Music/FreeWave`, HTTP/2 OkHttp pooling & `ConnectivityManager` seamless Wi-Fi ↔ 5G switch recovery | ✅ Done *(Chunk 6 + Early 8)* |
 | **Rich Media Now Playing** | Time-synced `.lrc` lyrics (`LRCLIB`), dynamic `Palette` gradients, AGSL `RuntimeShader` refraction, seamless Audio ↔ Music Video switching | ⏳ Planned *(Chunk 7)* |
 | **Local Library & Release** | `MediaStore` local FLAC/MP3/AAC/OGG auto-scanner, R8 release optimization & signed APK workflow | ⏳ Planned *(Chunk 8)* |
 
@@ -49,8 +49,8 @@ Detailed technical specifications for every phase live in [docs/IMPLEMENTATION_P
 - [x] **Chunk 2:** Room `2.8.5` Database, DAOs, Repositories, Built-in EQ Presets, DataStore & Robolectric Tests
 - [x] **Chunk 3:** Media3 Playback Engine, Isolated Stream/Download Caches, Rich Artwork Notification, Animated Waveform Playing UI & Custom Sleep Timer *(17/17 JVM unit tests + live phone verification passing on Android 16)*
 - [x] **Chunk 4:** Audio DSP Engine (Mid-Side Spatializer, `DynamicsProcessing` 15-Band EQ, AutoEQ, Crossfade & Live Spectrum UI) *(25/25 JVM unit tests + live phone verification passing on Android 16)*
-- [x] **Chunk 5:** Hybrid YouTube Music (`InnerTube` + `NewPipeExtractor v0.27.0` + `poToken`) *(38/38 JVM unit tests + `assembleDebug` passing; ready for live phone streaming test when USB connected)*
-- [x] **Chunk 6:** Account Integrations, Max-Quality Offline Downloads & Network-Switch Resilience *(49/49 JVM unit tests + `assembleDebug` passing; ready for combined Chunk 5+6 live phone verification)*
+- [x] **Chunk 5:** Hybrid YouTube Music (`InnerTube` + `NewPipeExtractor v0.27.0` + `OkHttpStreamUrlProber` + `ChunkedRangeDataSource` + `poToken`) *(53/53 JVM unit tests + live Android 16 verification passing)*
+- [x] **Chunk 6:** Account Integrations, Max-Quality Offline Downloads (`Music/FreeWave/` `.ogg` export) & Network-Switch Resilience *(53/53 JVM unit tests + live Android 16 verification passing)*
 - [ ] **Chunk 7:** Synced Lyrics (`LRCLIB`), Music Video Toggle & AGSL Liquid Glass Now Playing
 - [ ] **Chunk 8:** Local `MediaStore` Scanner, Offline Downloads Manager & R8 Release Build
 

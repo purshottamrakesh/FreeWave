@@ -11,6 +11,7 @@ data class AudioStreamCandidate(
     val loudnessDb: Float? = null,
     val expiresAtMs: Long? = null,
     val sourceLabel: String = "",
+    val requestHeaders: Map<String, String> = emptyMap(),
 )
 
 /**

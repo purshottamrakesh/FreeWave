@@ -10,6 +10,11 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
+data class ResolvedYtmStream(
+    val uri: Uri,
+    val requestHeaders: Map<String, String> = emptyMap(),
+)
+
 /**
  * Resolves `ytm://<videoId>` URIs into playable signed stream URLs on demand.
  * Chunk 5 swaps [UnconfiguredYtmStreamProvider] with InnerTube + NewPipeExtractor.
@@ -19,6 +24,9 @@ interface YtmStreamProvider {
 
     suspend fun resolveStreamUri(videoId: String, forceHighQuality: Boolean): Uri =
         resolveStreamUri(videoId)
+
+    suspend fun resolveStream(videoId: String, forceHighQuality: Boolean): ResolvedYtmStream =
+        ResolvedYtmStream(resolveStreamUri(videoId, forceHighQuality))
 
     fun invalidate(videoId: String) {}
 
@@ -60,16 +68,18 @@ class StreamUriResolver(
             ?: throw IOException("Invalid ytm URI: $uri")
 
         val resolved = runBlocking {
-            if (forceHighQuality) {
-                ytmStreamProvider.resolveStreamUri(videoId, forceHighQuality = true)
-            } else {
-                ytmStreamProvider.resolveStreamUri(videoId)
-            }
+            ytmStreamProvider.resolveStream(videoId, forceHighQuality = forceHighQuality)
         }
         val cacheKey = dataSpec.key ?: "ytm:$videoId"
+        val mergedHeaders = if (resolved.requestHeaders.isEmpty()) {
+            dataSpec.httpRequestHeaders
+        } else {
+            dataSpec.httpRequestHeaders + resolved.requestHeaders
+        }
         return dataSpec.buildUpon()
-            .setUri(resolved)
+            .setUri(resolved.uri)
             .setKey(cacheKey)
+            .setHttpRequestHeaders(mergedHeaders)
             .build()
     }
 

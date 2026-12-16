@@ -13,6 +13,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -33,6 +34,10 @@ enum class InnerTubeClientProfile(
     val androidSdkVersion: Int? = null,
     val embedUrl: String? = null,
     val sendBrowserOrigin: Boolean = false,
+    val clientScreen: String? = null,
+    val platform: String? = null,
+    val apiFormatVersion: String? = null,
+    val sendClientHeaders: Boolean = true,
 ) {
     WEB_REMIX(
         clientName = "WEB_REMIX",
@@ -41,6 +46,21 @@ enum class InnerTubeClientProfile(
         baseUrl = "https://music.youtube.com/youtubei/v1",
         userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
         sendBrowserOrigin = true,
+    ),
+    VISIONOS(
+        clientName = "VISIONOS",
+        clientVersion = "1.04",
+        xClientNameId = "101",
+        baseUrl = "https://www.youtube.com/youtubei/v1",
+        userAgent = "com.google.visionos.youtube/1.04(RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; en)",
+        deviceMake = "Apple",
+        deviceModel = "RealityDevice17,1",
+        osName = "visionOS",
+        osVersion = "26.6.0.23O770",
+        clientScreen = "WATCH",
+        platform = "MOBILE",
+        apiFormatVersion = "2",
+        sendClientHeaders = false,
     ),
     IOS(
         clientName = "IOS",
@@ -87,6 +107,7 @@ enum class InnerTubeClientProfile(
 
 interface InnerTubeApi {
     suspend fun getOrFetchVisitorData(): String?
+    suspend fun getOrFetchVisitorData(profile: InnerTubeClientProfile): String? = getOrFetchVisitorData()
     suspend fun browse(browseId: String, params: String? = null, continuation: String? = null): String
     suspend fun search(query: String, params: String? = null, continuation: String? = null): String
     suspend fun next(videoId: String? = null, playlistId: String? = null, continuation: String? = null): String
@@ -105,26 +126,28 @@ class InnerTubeClient @Inject constructor(
 ) : InnerTubeApi {
 
     private val visitorMutex = Mutex()
-    @Volatile
-    private var cachedVisitorData: String? = null
+    private val visitorCache = ConcurrentHashMap<InnerTubeClientProfile, String>()
 
-    override suspend fun getOrFetchVisitorData(): String? {
-        cachedVisitorData?.let { return it }
+    override suspend fun getOrFetchVisitorData(): String? =
+        getOrFetchVisitorData(InnerTubeClientProfile.WEB_REMIX)
+
+    override suspend fun getOrFetchVisitorData(profile: InnerTubeClientProfile): String? {
+        visitorCache[profile]?.let { return it }
         return visitorMutex.withLock {
-            cachedVisitorData?.let { return@withLock it }
+            visitorCache[profile]?.let { return@withLock it }
             runCatching {
                 val body = buildJsonObject {
-                    put("context", buildContext(InnerTubeClientProfile.WEB_REMIX, visitorData = null))
+                    put("context", buildContext(profile, visitorData = null))
                 }.toString()
                 val raw = postRaw(
-                    profile = InnerTubeClientProfile.WEB_REMIX,
+                    profile = profile,
                     endpoint = "visitor_id",
                     body = body,
                 )
                 InnerTubeParsers.parseVisitorData(raw)
             }.onFailure {
-                Log.w(TAG, "Failed to fetch InnerTube visitorData: ${it.message}")
-            }.getOrNull()?.also { cachedVisitorData = it }
+                Log.w(TAG, "Failed to fetch InnerTube visitorData for ${profile.clientName}: ${it.message}")
+            }.getOrNull()?.also { visitorCache[profile] = it }
         }
     }
 
@@ -215,6 +238,11 @@ class InnerTubeClient @Inject constructor(
             profile = profile,
             endpoint = "player",
             body = body,
+            extraParams = if (profile == InnerTubeClientProfile.VISIONOS) {
+                mapOf("id" to videoId)
+            } else {
+                emptyMap()
+            },
         )
     }
 
@@ -223,9 +251,11 @@ class InnerTubeClient @Inject constructor(
         endpoint: String,
         body: String,
         continuation: String? = null,
+        extraParams: Map<String, String> = emptyMap(),
     ): String {
         val response = httpClient.post("${profile.baseUrl}/$endpoint") {
             parameter("prettyPrint", "false")
+            extraParams.forEach { (k, v) -> parameter(k, v) }
             if (!continuation.isNullOrBlank()) {
                 parameter("continuation", continuation)
                 parameter("ctoken", continuation)
@@ -234,8 +264,11 @@ class InnerTubeClient @Inject constructor(
             contentType(ContentType.Application.Json)
             headers {
                 append(HttpHeaders.UserAgent, profile.userAgent)
-                append("X-YouTube-Client-Name", profile.xClientNameId)
-                append("X-YouTube-Client-Version", profile.clientVersion)
+                if (profile.sendClientHeaders) {
+                    append("X-YouTube-Client-Name", profile.xClientNameId)
+                    append("X-YouTube-Client-Version", profile.clientVersion)
+                }
+                profile.apiFormatVersion?.let { append("X-Goog-Api-Format-Version", it) }
                 if (profile.sendBrowserOrigin) {
                     append(HttpHeaders.Origin, SapisidHashUtil.YTM_ORIGIN)
                     append(HttpHeaders.Referrer, "${SapisidHashUtil.YTM_ORIGIN}/")
@@ -259,6 +292,8 @@ class InnerTubeClient @Inject constructor(
             putJsonObject("client") {
                 put("clientName", profile.clientName)
                 put("clientVersion", profile.clientVersion)
+                profile.clientScreen?.let { put("clientScreen", it) }
+                profile.platform?.let { put("platform", it) }
                 put("hl", "en")
                 put("gl", "US")
                 visitorData?.let { put("visitorData", it) }

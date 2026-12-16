@@ -92,6 +92,7 @@ class NewPipeAudioExtractor @Inject constructor(
                     itag = stream.itag.takeIf { it > 0 },
                     expiresAtMs = StreamFormatSelector.extractExpireEpochMs(url),
                     sourceLabel = "NewPipeExtractor",
+                    requestHeaders = mapOf("User-Agent" to OkHttpNewPipeDownloader.DEFAULT_USER_AGENT),
                 )
             }
     }

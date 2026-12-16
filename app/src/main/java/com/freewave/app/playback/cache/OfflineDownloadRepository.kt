@@ -2,12 +2,17 @@ package com.freewave.app.playback.cache
 
 import android.content.ContentValues
 import android.content.Context
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.annotation.RequiresApi
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
@@ -36,9 +41,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.nio.ByteBuffer
 import javax.inject.Inject
 import javax.inject.Singleton
+
+internal data class MediaStoreExportTarget(
+    val collectionUri: Uri,
+    val displayName: String,
+    val mimeType: String,
+    val relativePath: String,
+    val markIsMusic: Boolean,
+)
 
 enum class TrackDownloadState {
     NOT_DOWNLOADED,
@@ -299,40 +314,68 @@ class OfflineDownloadRepository @Inject constructor(
                 .build()
 
             var exportedUriString: String? = null
+            var tempRawFile: File? = null
+            var tempRemuxFile: File? = null
             try {
                 dataSource.open(spec)
                 val probeBuffer = ByteArray(64)
                 val probeRead = readFullyUpTo(dataSource, probeBuffer)
                 if (probeRead <= 0) return
 
-                val container = sniffAudioContainer(probeBuffer.copyOf(probeRead))
+                val rawContainer = sniffAudioContainer(probeBuffer.copyOf(probeRead))
+                tempRawFile = File.createTempFile("fw_raw_", rawContainer.extension, context.cacheDir)
+                FileOutputStream(tempRawFile).use { out ->
+                    out.write(probeBuffer, 0, probeRead)
+                    val chunk = ByteArray(EXPORT_BUFFER_BYTES)
+                    while (true) {
+                        val read = dataSource.read(chunk, 0, chunk.size)
+                        if (read == C.RESULT_END_OF_INPUT || read < 0) break
+                        if (read > 0) out.write(chunk, 0, read)
+                    }
+                    out.flush()
+                }
+                runCatching { dataSource.close() }
+
+                var fileToExport: File = tempRawFile
+                var exportSpec: AudioContainerSpec = rawContainer
+                if (rawContainer.mimeType == "audio/webm" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val candidateOgg = File.createTempFile("fw_ogg_", ".ogg", context.cacheDir)
+                    if (remuxWebmOpusToOgg(tempRawFile, candidateOgg) && candidateOgg.length() > 0L) {
+                        tempRemuxFile = candidateOgg
+                        fileToExport = candidateOgg
+                        exportSpec = AudioContainerSpec(extension = ".ogg", mimeType = "audio/ogg")
+                    } else {
+                        runCatching { candidateOgg.delete() }
+                        // Fallback to Matroska audio MIME accepted by Android MediaStore.Audio.Media
+                        exportSpec = AudioContainerSpec(extension = ".mka", mimeType = "audio/x-matroska")
+                    }
+                }
+
                 val fileName = buildSanitizedFileName(
                     artist = track.artist,
                     title = track.title,
-                    extension = container.extension,
+                    extension = exportSpec.extension,
                 )
 
                 exportedUriString = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    exportToMediaStoreApi29Plus(
+                    exportFileToMediaStoreApi29Plus(
+                        sourceFile = fileToExport,
                         fileName = fileName,
-                        mimeType = container.mimeType,
+                        mimeType = exportSpec.mimeType,
                         title = track.title,
                         artist = track.artist,
                         album = track.album,
-                        initialBytes = probeBuffer,
-                        initialLength = probeRead,
-                        dataSource = dataSource,
                     )
                 } else {
-                    exportToLegacyMusicFolder(
+                    exportFileToLegacyMusicFolder(
+                        sourceFile = fileToExport,
                         fileName = fileName,
-                        initialBytes = probeBuffer,
-                        initialLength = probeRead,
-                        dataSource = dataSource,
                     )
                 }
             } finally {
                 runCatching { dataSource.close() }
+                runCatching { tempRawFile?.delete() }
+                runCatching { tempRemuxFile?.delete() }
             }
 
             if (!exportedUriString.isNullOrBlank()) {
@@ -346,44 +389,112 @@ class OfflineDownloadRepository @Inject constructor(
         }
     }
 
-    private fun exportToMediaStoreApi29Plus(
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun remuxWebmOpusToOgg(sourceFile: File, targetOggFile: File): Boolean {
+        val extractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        return try {
+            extractor.setDataSource(sourceFile.absolutePath)
+            var audioTrackIndex = -1
+            var audioFormat: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) {
+                    audioTrackIndex = i
+                    audioFormat = format
+                    break
+                }
+            }
+            if (audioTrackIndex < 0 || audioFormat == null) return false
+            val mime = audioFormat.getString(MediaFormat.KEY_MIME).orEmpty()
+            if (!mime.contains("opus", ignoreCase = true)) return false
+
+            extractor.selectTrack(audioTrackIndex)
+            muxer = MediaMuxer(targetOggFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_OGG)
+            val muxTrack = muxer.addTrack(audioFormat)
+            muxer.start()
+
+            val maxInput = runCatching { audioFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) }
+                .getOrDefault(256 * 1024)
+                .coerceAtLeast(64 * 1024)
+            val buffer = ByteBuffer.allocateDirect(maxInput)
+            val info = MediaCodec.BufferInfo()
+            var packetsWritten = 0
+            while (true) {
+                val sampleSize = extractor.readSampleData(buffer, 0)
+                if (sampleSize < 0) break
+                info.offset = 0
+                info.size = sampleSize
+                info.presentationTimeUs = extractor.sampleTime.coerceAtLeast(0L)
+                info.flags = extractor.sampleFlags
+                muxer.writeSampleData(muxTrack, buffer, info)
+                packetsWritten++
+                extractor.advance()
+            }
+            muxer.stop()
+            muxer.release()
+            muxer = null
+            packetsWritten > 0
+        } catch (err: Throwable) {
+            Log.w(TAG, "WebM->OGG lossless remux fallback: ${err.message}")
+            false
+        } finally {
+            runCatching { muxer?.release() }
+            runCatching { extractor.release() }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun exportFileToMediaStoreApi29Plus(
+        sourceFile: File,
         fileName: String,
         mimeType: String,
         title: String,
         artist: String,
         album: String?,
-        initialBytes: ByteArray,
-        initialLength: Int,
-        dataSource: CacheDataSource,
     ): String? {
         val resolver = context.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
-            put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
-            put(MediaStore.Audio.Media.TITLE, title)
-            put(MediaStore.Audio.Media.ARTIST, artist)
-            if (!album.isNullOrBlank()) {
-                put(MediaStore.Audio.Media.ALBUM, album)
+        val targets = buildMediaStoreExportTargets(fileName = fileName, mimeType = mimeType)
+        var targetUri: Uri? = null
+        var lastError: Throwable? = null
+        for (target in targets) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, target.displayName)
+                put(MediaStore.MediaColumns.MIME_TYPE, target.mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, target.relativePath)
+                if (target.markIsMusic) {
+                    put(MediaStore.Audio.Media.TITLE, title)
+                    put(MediaStore.Audio.Media.ARTIST, artist)
+                    if (!album.isNullOrBlank()) {
+                        put(MediaStore.Audio.Media.ALBUM, album)
+                    }
+                    put(MediaStore.Audio.Media.IS_MUSIC, 1)
+                }
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
-            put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/FreeWave")
-            put(MediaStore.Audio.Media.IS_MUSIC, 1)
-            put(MediaStore.Audio.Media.IS_PENDING, 1)
+            val inserted = runCatching { resolver.insert(target.collectionUri, values) }
+                .onFailure { err ->
+                    lastError = err
+                    Log.w(TAG, "MediaStore target ${target.mimeType} rejected: ${err.message}")
+                }
+                .getOrNull()
+            if (inserted != null) {
+                targetUri = inserted
+                break
+            }
         }
-        val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+        val uri = targetUri ?: throw (lastError ?: IllegalStateException("No MediaStore target accepted $mimeType"))
         return try {
             resolver.openOutputStream(uri)?.use { out ->
-                out.write(initialBytes, 0, initialLength)
-                val chunk = ByteArray(EXPORT_BUFFER_BYTES)
-                while (true) {
-                    val read = dataSource.read(chunk, 0, chunk.size)
-                    if (read == C.RESULT_END_OF_INPUT || read < 0) break
-                    if (read > 0) out.write(chunk, 0, read)
+                FileInputStream(sourceFile).use { input ->
+                    input.copyTo(out, EXPORT_BUFFER_BYTES)
                 }
                 out.flush()
             } ?: throw IllegalStateException("ContentResolver openOutputStream returned null")
 
             val done = ContentValues().apply {
-                put(MediaStore.Audio.Media.IS_PENDING, 0)
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
             }
             resolver.update(uri, done, null, null)
             uri.toString()
@@ -394,25 +505,19 @@ class OfflineDownloadRepository @Inject constructor(
     }
 
     @Suppress("DEPRECATION")
-    private fun exportToLegacyMusicFolder(
+    private fun exportFileToLegacyMusicFolder(
+        sourceFile: File,
         fileName: String,
-        initialBytes: ByteArray,
-        initialLength: Int,
-        dataSource: CacheDataSource,
     ): String {
         val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC)
             ?: File(context.filesDir, "music")
         val targetDir = File(baseDir, "FreeWave").apply { mkdirs() }
         val targetFile = File(targetDir, fileName)
-        FileOutputStream(targetFile).use { out ->
-            out.write(initialBytes, 0, initialLength)
-            val chunk = ByteArray(EXPORT_BUFFER_BYTES)
-            while (true) {
-                val read = dataSource.read(chunk, 0, chunk.size)
-                if (read == C.RESULT_END_OF_INPUT || read < 0) break
-                if (read > 0) out.write(chunk, 0, read)
+        FileInputStream(sourceFile).use { input ->
+            FileOutputStream(targetFile).use { out ->
+                input.copyTo(out, EXPORT_BUFFER_BYTES)
+                out.flush()
             }
-            out.flush()
         }
         return Uri.fromFile(targetFile).toString()
     }
@@ -450,6 +555,81 @@ class OfflineDownloadRepository @Inject constructor(
     companion object {
         private const val TAG = "OfflineDownloadRepo"
         private const val EXPORT_BUFFER_BYTES = 64 * 1024
+
+        internal fun buildMediaStoreExportTargets(
+            fileName: String,
+            mimeType: String,
+        ): List<MediaStoreExportTarget> {
+            val musicRelPath = "${Environment.DIRECTORY_MUSIC}/FreeWave"
+            val downloadRelPath = "${Environment.DIRECTORY_DOWNLOADS}/FreeWave"
+            val baseName = fileName.substringBeforeLast('.')
+            return buildList {
+                when {
+                    mimeType.equals("audio/webm", ignoreCase = true) -> {
+                        add(
+                            MediaStoreExportTarget(
+                                collectionUri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                                displayName = "$baseName.mka",
+                                mimeType = "audio/x-matroska",
+                                relativePath = musicRelPath,
+                                markIsMusic = true,
+                            ),
+                        )
+                        add(
+                            MediaStoreExportTarget(
+                                collectionUri = MediaStore.Files.getContentUri("external"),
+                                displayName = "$baseName.webm",
+                                mimeType = "video/webm",
+                                relativePath = musicRelPath,
+                                markIsMusic = false,
+                            ),
+                        )
+                    }
+                    mimeType.equals("audio/x-matroska", ignoreCase = true) -> {
+                        add(
+                            MediaStoreExportTarget(
+                                collectionUri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                                displayName = fileName,
+                                mimeType = mimeType,
+                                relativePath = musicRelPath,
+                                markIsMusic = true,
+                            ),
+                        )
+                        add(
+                            MediaStoreExportTarget(
+                                collectionUri = MediaStore.Files.getContentUri("external"),
+                                displayName = "$baseName.webm",
+                                mimeType = "video/webm",
+                                relativePath = musicRelPath,
+                                markIsMusic = false,
+                            ),
+                        )
+                    }
+                    else -> {
+                        add(
+                            MediaStoreExportTarget(
+                                collectionUri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                                displayName = fileName,
+                                mimeType = mimeType,
+                                relativePath = musicRelPath,
+                                markIsMusic = true,
+                            ),
+                        )
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    add(
+                        MediaStoreExportTarget(
+                            collectionUri = MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                            displayName = fileName,
+                            mimeType = mimeType,
+                            relativePath = downloadRelPath,
+                            markIsMusic = false,
+                        ),
+                    )
+                }
+            }
+        }
 
         fun sniffAudioContainer(header: ByteArray): AudioContainerSpec {
             if (header.size >= 4 &&

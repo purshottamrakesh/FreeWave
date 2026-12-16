@@ -32,13 +32,17 @@ class PlaybackDataSourceFactory(
 
     private val localDataSourceFactory = DefaultDataSource.Factory(context)
 
+    private val chunkedHttpFactory: DataSource.Factory = ChunkedRangeDataSource.Factory(
+        upstreamFactory = OkHttpDataSource.Factory(okHttpClient),
+    )
+
     private val networkUpstreamFactory: DataSource.Factory = ResolvingDataSource.Factory(
-        OkHttpDataSource.Factory(okHttpClient),
+        chunkedHttpFactory,
         StreamUriResolver(ytmStreamProvider, isOfflineOnly, forceHighQuality = false),
     )
 
     private val downloadHighQualityUpstreamFactory: DataSource.Factory = ResolvingDataSource.Factory(
-        OkHttpDataSource.Factory(okHttpClient),
+        chunkedHttpFactory,
         StreamUriResolver(ytmStreamProvider, isOfflineOnly, forceHighQuality = true),
     )
 

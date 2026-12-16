@@ -11,8 +11,10 @@ import com.freewave.app.playback.source.AndroidPoTokenSource
 import com.freewave.app.playback.source.AudioFallbackExtractor
 import com.freewave.app.playback.source.HybridYtmStreamProvider
 import com.freewave.app.playback.source.NewPipeAudioExtractor
+import com.freewave.app.playback.source.OkHttpStreamUrlProber
 import com.freewave.app.playback.source.PlaybackDataSourceFactory
 import com.freewave.app.playback.source.PoTokenSource
+import com.freewave.app.playback.source.StreamUrlProber
 import com.freewave.app.playback.source.YtmStreamProvider
 import dagger.Binds
 import dagger.Module
@@ -49,6 +51,10 @@ abstract class PlaybackBindModule {
     @Binds
     @Singleton
     abstract fun bindAudioFallbackExtractor(impl: NewPipeAudioExtractor): AudioFallbackExtractor
+
+    @Binds
+    @Singleton
+    abstract fun bindStreamUrlProber(impl: OkHttpStreamUrlProber): StreamUrlProber
 }
 
 @Module
