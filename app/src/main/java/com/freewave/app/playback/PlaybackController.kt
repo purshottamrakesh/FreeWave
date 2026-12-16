@@ -147,6 +147,23 @@ class PlaybackController @Inject constructor(
         }
     }
 
+    fun appendQueueTracks(tracks: List<PlaybackTrack>, dedupById: Boolean = true) {
+        if (tracks.isEmpty()) return
+        scope.launch {
+            val controller = ensureConnected()
+            val existingIds = if (dedupById) {
+                (0 until controller.mediaItemCount).map { idx ->
+                    controller.getMediaItemAt(idx).mediaId
+                }.toHashSet()
+            } else {
+                emptySet()
+            }
+            val toAppend = tracks.filter { !dedupById || it.id !in existingIds }
+            if (toAppend.isEmpty()) return@launch
+            controller.addMediaItems(toAppend.map { it.toMediaItem() })
+        }
+    }
+
     fun removeFromQueue(index: Int) {
         scope.launch {
             val controller = ensureConnected()

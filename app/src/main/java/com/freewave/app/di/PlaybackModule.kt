@@ -6,8 +6,12 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.DownloadManager
 import com.freewave.app.data.preferences.PreferencesRepository
 import com.freewave.app.playback.cache.CacheHolder
+import com.freewave.app.playback.source.AndroidPoTokenSource
+import com.freewave.app.playback.source.AudioFallbackExtractor
+import com.freewave.app.playback.source.HybridYtmStreamProvider
+import com.freewave.app.playback.source.NewPipeAudioExtractor
 import com.freewave.app.playback.source.PlaybackDataSourceFactory
-import com.freewave.app.playback.source.UnconfiguredYtmStreamProvider
+import com.freewave.app.playback.source.PoTokenSource
 import com.freewave.app.playback.source.YtmStreamProvider
 import dagger.Binds
 import dagger.Module
@@ -32,7 +36,15 @@ import javax.inject.Singleton
 abstract class PlaybackBindModule {
     @Binds
     @Singleton
-    abstract fun bindYtmStreamProvider(impl: UnconfiguredYtmStreamProvider): YtmStreamProvider
+    abstract fun bindYtmStreamProvider(impl: HybridYtmStreamProvider): YtmStreamProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindPoTokenSource(impl: AndroidPoTokenSource): PoTokenSource
+
+    @Binds
+    @Singleton
+    abstract fun bindAudioFallbackExtractor(impl: NewPipeAudioExtractor): AudioFallbackExtractor
 }
 
 @Module

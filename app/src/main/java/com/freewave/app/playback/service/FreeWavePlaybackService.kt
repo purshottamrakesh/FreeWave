@@ -8,6 +8,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.UnstableApi
@@ -34,6 +35,7 @@ import com.freewave.app.playback.dsp.CrossfadeRampController
 import com.freewave.app.playback.dsp.SpatialAudioProcessor
 import com.freewave.app.playback.dsp.computeReplayGainLinear
 import com.freewave.app.playback.source.PlaybackDataSourceFactory
+import com.freewave.app.playback.source.YtmStreamProvider
 import com.freewave.app.playback.toMediaItem
 import com.freewave.app.playback.toPlaybackTrack
 import com.google.common.util.concurrent.ListenableFuture
@@ -67,6 +69,9 @@ class FreeWavePlaybackService : MediaSessionService() {
 
     @Inject
     lateinit var audioEffectsController: AudioEffectsController
+
+    @Inject
+    lateinit var ytmStreamProvider: YtmStreamProvider
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -169,6 +174,13 @@ class FreeWavePlaybackService : MediaSessionService() {
 
             override fun onRepeatModeChanged(repeatMode: Int) {
                 refreshMediaButtonPreferences(player)
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val uriStr = player.currentMediaItem?.localConfiguration?.uri?.toString() ?: return
+                if (uriStr.startsWith("ytm://")) {
+                    ytmStreamProvider.invalidate(uriStr.removePrefix("ytm://"))
+                }
             }
         })
 

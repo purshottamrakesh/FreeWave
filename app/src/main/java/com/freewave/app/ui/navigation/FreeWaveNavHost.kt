@@ -26,6 +26,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Close
@@ -59,9 +61,11 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,11 +86,17 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.freewave.app.data.local.entity.SearchHistoryEntity
 import com.freewave.app.data.local.entity.TrackEntity
+import com.freewave.app.data.preferences.StreamingQuality
+import com.freewave.app.data.remote.ytm.YtmSearchFilter
+import com.freewave.app.data.remote.ytm.YtmTrackItem
 import com.freewave.app.playback.PlaybackTrack
 import com.freewave.app.playback.PlaybackUiState
 import com.freewave.app.playback.RepeatMode
@@ -104,6 +114,13 @@ import com.freewave.app.ui.playback.TrackArtworkBadge
 import com.freewave.app.ui.playback.formatPlaybackDuration
 import com.freewave.app.ui.theme.FreeWaveTheme
 import com.freewave.app.ui.theme.liquidGlass
+import com.freewave.app.ui.ytm.YtmBrowseDetailScreen
+import com.freewave.app.ui.ytm.YtmBrowseViewModel
+import com.freewave.app.ui.ytm.YtmDetailUiState
+import com.freewave.app.ui.ytm.YtmHomeScreen
+import com.freewave.app.ui.ytm.YtmHomeUiState
+import com.freewave.app.ui.ytm.YtmSearchScreen
+import com.freewave.app.ui.ytm.YtmSearchUiState
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -127,15 +144,29 @@ private val topRoutes = listOf(
     TopRoute.Settings,
 )
 
+private const val YTM_DETAIL_ROUTE = "ytm_detail?browseId={browseId}&params={params}"
+
+private fun ytmDetailRoute(browseId: String, params: String? = null): String {
+    val encodedId = Uri.encode(browseId)
+    val encodedParams = params?.let(Uri::encode).orEmpty()
+    return "ytm_detail?browseId=$encodedId&params=$encodedParams"
+}
+
 @Composable
 fun FreeWaveShell(
     viewModel: PlaybackViewModel = hiltViewModel(),
+    ytmViewModel: YtmBrowseViewModel = hiltViewModel(),
 ) {
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val dspState by viewModel.dspState.collectAsStateWithLifecycle()
     val spectrum by viewModel.spectrumState.collectAsStateWithLifecycle()
     val localTracks by viewModel.localTracks.collectAsStateWithLifecycle()
     val cacheStats by viewModel.cacheStats.collectAsStateWithLifecycle()
+
+    val ytmHomeState by ytmViewModel.homeState.collectAsStateWithLifecycle()
+    val ytmSearchState by ytmViewModel.searchState.collectAsStateWithLifecycle()
+    val recentSearches by ytmViewModel.recentSearches.collectAsStateWithLifecycle()
+    val ytmDetailStates by ytmViewModel.detailStates.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -170,6 +201,24 @@ fun FreeWaveShell(
         spectrum = spectrum,
         localTracks = localTracks,
         cacheStats = cacheStats,
+        ytmHomeState = ytmHomeState,
+        ytmSearchState = ytmSearchState,
+        recentSearches = recentSearches,
+        ytmDetailStates = ytmDetailStates,
+        onRefreshHome = { ytmViewModel.loadHome(forceRefresh = true) },
+        onLoadMoreHome = ytmViewModel::loadMoreHome,
+        onSearchQueryChange = ytmViewModel::updateSearchQuery,
+        onSubmitSearch = { override -> ytmViewModel.submitSearch(overrideQuery = override) },
+        onSelectSearchFilter = ytmViewModel::selectSearchFilter,
+        onLoadMoreSearch = ytmViewModel::loadMoreSearch,
+        onClearSearchHistory = ytmViewModel::clearSearchHistory,
+        onLoadYtmDetail = ytmViewModel::loadDetail,
+        onReloadYtmDetail = ytmViewModel::reloadDetail,
+        onPlayYtmTrack = ytmViewModel::playTrackWithRadio,
+        onPlayYtmCollection = ytmViewModel::playTrackCollection,
+        onPlayNextYtm = ytmViewModel::playNext,
+        onAddToQueueYtm = ytmViewModel::addToQueue,
+        onPlayLocalTrack = ytmViewModel::playLocalTrack,
         onPickLocalAudio = { audioPickerLauncher.launch(arrayOf("audio/*")) },
         onPlayLocalAt = viewModel::playLocalLibrary,
         onPlayNext = viewModel::playNext,
@@ -186,6 +235,8 @@ fun FreeWaveShell(
         onStartCustomSleepTimer = viewModel::startCustomSleepTimer,
         onCancelSleepTimer = viewModel::cancelSleepTimer,
         onClearStreamCache = viewModel::clearStreamCache,
+        onSetStreamingQuality = viewModel::setStreamingQuality,
+        onSetOfflineOnly = viewModel::setOfflineOnly,
         onSelectEqPreset = viewModel::selectEqPreset,
         onUpdateEqBand = viewModel::updateEqBand,
         onUpdatePreAmp = viewModel::updatePreAmp,
@@ -211,6 +262,24 @@ fun FreeWaveShellContent(
     spectrum: AudioSpectrumSnapshot = AudioSpectrumSnapshot.SILENT,
     localTracks: List<TrackEntity>,
     cacheStats: CacheStats,
+    ytmHomeState: YtmHomeUiState = YtmHomeUiState(),
+    ytmSearchState: YtmSearchUiState = YtmSearchUiState(),
+    recentSearches: List<SearchHistoryEntity> = emptyList(),
+    ytmDetailStates: Map<String, YtmDetailUiState> = emptyMap(),
+    onRefreshHome: () -> Unit = {},
+    onLoadMoreHome: () -> Unit = {},
+    onSearchQueryChange: (String) -> Unit = {},
+    onSubmitSearch: (String?) -> Unit = {},
+    onSelectSearchFilter: (YtmSearchFilter) -> Unit = {},
+    onLoadMoreSearch: () -> Unit = {},
+    onClearSearchHistory: () -> Unit = {},
+    onLoadYtmDetail: (String, String?) -> Unit = { _, _ -> },
+    onReloadYtmDetail: (String, String?) -> Unit = { _, _ -> },
+    onPlayYtmTrack: (YtmTrackItem) -> Unit = {},
+    onPlayYtmCollection: (List<YtmTrackItem>, Int) -> Unit = { _, _ -> },
+    onPlayNextYtm: (YtmTrackItem) -> Unit = {},
+    onAddToQueueYtm: (YtmTrackItem) -> Unit = {},
+    onPlayLocalTrack: (TrackEntity) -> Unit = {},
     onPickLocalAudio: () -> Unit,
     onPlayLocalAt: (Int) -> Unit,
     onPlayNext: (TrackEntity) -> Unit,
@@ -227,6 +296,8 @@ fun FreeWaveShellContent(
     onStartCustomSleepTimer: (Long) -> Unit,
     onCancelSleepTimer: () -> Unit,
     onClearStreamCache: () -> Unit,
+    onSetStreamingQuality: (StreamingQuality) -> Unit = {},
+    onSetOfflineOnly: (Boolean) -> Unit = {},
     onSelectEqPreset: (String) -> Unit = {},
     onUpdateEqBand: (Int, Float) -> Unit = { _, _ -> },
     onUpdatePreAmp: (Float) -> Unit = {},
@@ -303,16 +374,85 @@ fun FreeWaveShellContent(
                     ),
                 ),
         ) {
+            val openBrowseDetail: (String, String?) -> Unit = { browseId, params ->
+                navController.navigate(ytmDetailRoute(browseId, params))
+            }
+
             NavHost(
                 navController = navController,
                 startDestination = TopRoute.Home.route,
                 modifier = Modifier.fillMaxSize(),
             ) {
                 composable(TopRoute.Home.route) {
-                    PlaceholderScreen("Home Feed (YTM + Quick Picks — Chunk 5)", innerPadding)
+                    YtmHomeScreen(
+                        uiState = ytmHomeState,
+                        playbackState = playbackState,
+                        hazeState = hazeState,
+                        contentPadding = innerPadding,
+                        onRefresh = onRefreshHome,
+                        onLoadMore = onLoadMoreHome,
+                        onPlayTrack = onPlayYtmTrack,
+                        onPlayNext = onPlayNextYtm,
+                        onAddToQueue = onAddToQueueYtm,
+                        onOpenBrowse = openBrowseDetail,
+                    )
                 }
                 composable(TopRoute.Search.route) {
-                    PlaceholderScreen("Search YouTube Music & Local — Chunk 5", innerPadding)
+                    YtmSearchScreen(
+                        uiState = ytmSearchState,
+                        recentSearches = recentSearches,
+                        playbackState = playbackState,
+                        hazeState = hazeState,
+                        contentPadding = innerPadding,
+                        onQueryChange = onSearchQueryChange,
+                        onSubmitSearch = onSubmitSearch,
+                        onSelectFilter = onSelectSearchFilter,
+                        onLoadMore = onLoadMoreSearch,
+                        onClearHistory = onClearSearchHistory,
+                        onPlayYtmTrack = onPlayYtmTrack,
+                        onPlayNext = onPlayNextYtm,
+                        onAddToQueue = onAddToQueueYtm,
+                        onPlayLocalTrack = onPlayLocalTrack,
+                        onOpenBrowse = openBrowseDetail,
+                    )
+                }
+                composable(
+                    route = YTM_DETAIL_ROUTE,
+                    arguments = listOf(
+                        navArgument("browseId") { type = NavType.StringType },
+                        navArgument("params") {
+                            type = NavType.StringType
+                            defaultValue = ""
+                        },
+                    ),
+                ) { backStackEntry ->
+                    val rawBrowseId = backStackEntry.arguments?.getString("browseId").orEmpty()
+                    val browseId = Uri.decode(rawBrowseId)
+                    val rawParams = backStackEntry.arguments?.getString("params").orEmpty()
+                    val params = rawParams.takeIf { it.isNotBlank() }?.let(Uri::decode)
+
+                    LaunchedEffect(browseId, params) {
+                        onLoadYtmDetail(browseId, params)
+                    }
+
+                    val key = YtmBrowseViewModel.detailKey(browseId, params)
+                    val detailUiState = ytmDetailStates[key] ?: YtmDetailUiState(
+                        browseId = browseId,
+                        isLoading = true,
+                    )
+                    YtmBrowseDetailScreen(
+                        uiState = detailUiState,
+                        playbackState = playbackState,
+                        hazeState = hazeState,
+                        contentPadding = innerPadding,
+                        onBack = { navController.popBackStack() },
+                        onRetry = { onReloadYtmDetail(browseId, params) },
+                        onPlayTrack = onPlayYtmTrack,
+                        onPlayCollection = onPlayYtmCollection,
+                        onPlayNext = onPlayNextYtm,
+                        onAddToQueue = onAddToQueueYtm,
+                        onOpenBrowse = openBrowseDetail,
+                    )
                 }
                 composable(TopRoute.Library.route) {
                     LibraryScreen(
@@ -330,6 +470,8 @@ fun FreeWaveShellContent(
                         dspState = dspState,
                         contentPadding = innerPadding,
                         onClearStreamCache = onClearStreamCache,
+                        onSetStreamingQuality = onSetStreamingQuality,
+                        onSetOfflineOnly = onSetOfflineOnly,
                         onOpenAudioDsp = { showEqSheet = true },
                     )
                 }
@@ -623,6 +765,8 @@ private fun SettingsCacheScreen(
     dspState: AudioDspUiState,
     contentPadding: PaddingValues,
     onClearStreamCache: () -> Unit,
+    onSetStreamingQuality: (StreamingQuality) -> Unit,
+    onSetOfflineOnly: (Boolean) -> Unit,
     onOpenAudioDsp: () -> Unit,
 ) {
     val preset = dspState.effectivePreset
@@ -630,6 +774,7 @@ private fun SettingsCacheScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(
                 start = 16.dp,
                 end = 16.dp,
@@ -653,6 +798,51 @@ private fun SettingsCacheScreen(
         )
         OutlinedButton(onClick = onClearStreamCache) {
             Text("Clear Stream Cache")
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "YouTube Music Streaming Quality",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StreamingQuality.entries.forEach { quality ->
+                FilterChip(
+                    selected = prefs.streamingQuality == quality,
+                    onClick = { onSetStreamingQuality(quality) },
+                    label = {
+                        Text(
+                            when (quality) {
+                                StreamingQuality.AUTO -> "Auto"
+                                StreamingQuality.HIGH -> "High"
+                                StreamingQuality.LOW -> "Data Saver"
+                            },
+                        )
+                    },
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Offline Only Mode",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "Block all network stream resolution and play local/downloaded audio only",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+                )
+            }
+            Switch(
+                checked = prefs.offlineOnly,
+                onCheckedChange = onSetOfflineOnly,
+            )
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
@@ -972,25 +1162,6 @@ private fun NowPlayingSheetContent(
             remainingTrackMs = remainingTrackMs,
             onDismiss = { showCustomTimerDialog = false },
             onConfirmDurationMs = onStartCustomSleepTimer,
-        )
-    }
-}
-
-@Composable
-private fun PlaceholderScreen(
-    title: String,
-    contentPadding: PaddingValues,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(contentPadding),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f),
         )
     }
 }

@@ -7,6 +7,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.freewave.app.data.local.entity.TrackEntity
 import com.freewave.app.data.local.entity.TrackSource
+import com.freewave.app.data.preferences.PreferencesRepository
+import com.freewave.app.data.preferences.StreamingQuality
 import com.freewave.app.data.repository.LibraryRepository
 import com.freewave.app.playback.LocalAudioMetadataReader
 import com.freewave.app.playback.PlaybackController
@@ -44,6 +46,7 @@ class PlaybackViewModel @Inject constructor(
     private val localAudioMetadataReader: LocalAudioMetadataReader,
     private val cacheHolder: CacheHolder,
     private val audioDspController: AudioDspController,
+    private val preferencesRepository: PreferencesRepository,
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackUiState> = playbackController.state
@@ -146,6 +149,18 @@ class PlaybackViewModel @Inject constructor(
     fun setCrossfadeMs(crossfadeMs: Int) = audioDspController.setCrossfadeMs(crossfadeMs)
 
     fun setReplayGain(enabled: Boolean, targetLufs: Float) = audioDspController.setReplayGain(enabled, targetLufs)
+
+    fun setStreamingQuality(quality: StreamingQuality) {
+        viewModelScope.launch {
+            preferencesRepository.setStreamingQuality(quality)
+        }
+    }
+
+    fun setOfflineOnly(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setOfflineOnly(enabled)
+        }
+    }
 
     fun importAutoEqUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {

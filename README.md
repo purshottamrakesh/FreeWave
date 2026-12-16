@@ -25,7 +25,7 @@
 
 ## ✨ Highlights & Planned Architecture
 
-> **Development Status:** FreeWave is actively being built in **8 modular, verified chunks**. **Chunks 1–4** are complete and verified on-device (UI shell, Room/DataStore persistence, Media3 background playback & isolated caches, and on-device Spatial + 15-band `DynamicsProcessing` EQ), and **Chunks 5–8** are on the roadmap.
+> **Development Status:** FreeWave is actively being built in **8 modular, verified chunks**. **Chunks 1–5** are implemented (Chunks 1–4 live-verified on device; Chunk 5 compiled & JVM-tested across 38 unit tests, ready for live USB device verification), and **Chunks 6–8** are on the roadmap.
 
 | Domain | Architecture & Capabilities | Status |
 | :--- | :--- | :---: |
@@ -33,7 +33,7 @@
 | **Local Persistence** | **Room `2.8.5`** (`tracks`, `playlists`, ordered `playlist_track_cross_ref`, `eq_presets`, `search_history`, `play_history`) + **DataStore** settings & 6 built-in EQ/spatial profiles | ✅ Done *(Chunk 2)* |
 | **Media3 Playback & Caching** | `FreeWavePlaybackService` (`MediaSessionService` + `FreeWaveBitmapLoader` + `FreeWaveMediaNotificationProvider`), `FreeWaveDownloadService`, lazy `ResolvingDataSource` for `ytm://` URIs, isolated LRU stream cache vs. `NoOpCacheEvictor` offline downloads, `PlaybackController`, `SleepTimerController` (presets + Custom duration dialog) & Library local audio picker | ✅ Done *(Chunk 3)* |
 | **On-Device Audio DSP** | Custom **Mid-Side Stereo Widener + Binaural Crossfeed + 12-Band PCM Spectrum** `SpatialAudioProcessor`, **15-band EQ** (`25 Hz – 16 kHz`) + 3-band MBC + Limiter via `DynamicsProcessing`, `AutoEqParser`, Skip Silence, Crossfade, ReplayGain/LUFS, `SpatializerHelper` & interactive `AudioDspSheet` | ✅ Done *(Chunk 4)* |
-| **Hybrid YouTube Music** | Ktor `InnerTube` browse/search + `NewPipeExtractor` deciphering + on-device WebView `poToken` fallback | ⏳ Planned *(Chunk 5)* |
+| **Hybrid YouTube Music** | Ktor `InnerTubeClient` (`WEB_REMIX` browse/search/next + `IOS`/`ANDROID`/`ANDROID_VR` multi-client player) + `NewPipeExtractor v0.27.0` cipher/`n`-param deciphering + on-device `WebView` `AndroidPoTokenSource` + `YtmHomeScreen`/`YtmSearchScreen`/`YtmBrowseDetailScreen` & radio queue | ✅ Built & JVM-Tested *(Chunk 5)* |
 | **Account & Playlist Sync** | YTM session cookie sync (`SAPISIDHASH`) + **$0 Spotify import** (public URL embed parser + Exportify CSV/JSON + fuzzy YTM track matcher) | ⏳ Planned *(Chunk 6)* |
 | **Rich Media Now Playing** | Time-synced `.lrc` lyrics (`LRCLIB`), dynamic `Palette` gradients, AGSL `RuntimeShader` refraction, seamless Audio ↔ Music Video switching | ⏳ Planned *(Chunk 7)* |
 | **Local Library & Release** | `MediaStore` local FLAC/MP3/AAC/OGG scanner, offline download queue manager, R8 release optimization & signed APK workflow | ⏳ Planned *(Chunk 8)* |
@@ -48,7 +48,7 @@ Detailed technical specifications for every phase live in [docs/IMPLEMENTATION_P
 - [x] **Chunk 2:** Room `2.8.5` Database, DAOs, Repositories, Built-in EQ Presets, DataStore & Robolectric Tests
 - [x] **Chunk 3:** Media3 Playback Engine, Isolated Stream/Download Caches, Rich Artwork Notification, Animated Waveform Playing UI & Custom Sleep Timer *(17/17 JVM unit tests + live phone verification passing on Android 16)*
 - [x] **Chunk 4:** Audio DSP Engine (Mid-Side Spatializer, `DynamicsProcessing` 15-Band EQ, AutoEQ, Crossfade & Live Spectrum UI) *(25/25 JVM unit tests + live phone verification passing on Android 16)*
-- [ ] **Chunk 5:** Hybrid YouTube Music (`InnerTube` + `NewPipeExtractor` + `poToken`)
+- [x] **Chunk 5:** Hybrid YouTube Music (`InnerTube` + `NewPipeExtractor v0.27.0` + `poToken`) *(38/38 JVM unit tests + `assembleDebug` passing; ready for live phone streaming test when USB connected)*
 - [ ] **Chunk 6:** Account Integrations (YTM Cookie Sync + Key-Free Spotify URL/CSV Import)
 - [ ] **Chunk 7:** Synced Lyrics (`LRCLIB`), Music Video Toggle & AGSL Liquid Glass Now Playing
 - [ ] **Chunk 8:** Local `MediaStore` Scanner, Offline Downloads Manager & R8 Release Build
@@ -62,7 +62,7 @@ Detailed technical specifications for every phase live in [docs/IMPLEMENTATION_P
 | **Build & Toolchain** | Gradle `9.3.1`, AGP `9.1.1`, Built-in Kotlin `2.3.20`, KSP `2.3.6`, JDK `17` (`desugar_jdk_libs 2.1.4`) |
 | **UI & Visual Effects** | Jetpack Compose (BOM `2026.04.01`), Material 3, Navigation Compose `2.8.8`, **Haze `2.2.0`**, Palette KTX, Coil 3 |
 | **DI & Storage** | Dagger Hilt `2.61`, Room `2.8.5`, Preferences DataStore `1.1.1`, Kotlinx Serialization `1.7.3` |
-| **Audio & Networking** | AndroidX Media3 `1.11.1` (`ExoPlayer`, `MediaSession`, `ui-compose`, `datasource-okhttp`), Ktor `3.6.2` (`OkHttp`), `NewPipeExtractor v0.27.0` *(Chunk 5)* |
+| **Audio & Networking** | AndroidX Media3 `1.11.1` (`ExoPlayer`, `MediaSession`, `ui-compose`, `datasource-okhttp`), Ktor `3.6.2` (`OkHttp`), `NewPipeExtractor v0.27.0` |
 | **Testing** | JUnit 4, Kotlinx Coroutines Test, Robolectric `4.18.1`, AndroidX Test Core, Room Testing |
 
 ---
@@ -88,16 +88,18 @@ FreeWave/
         │       ├── data/
         │       │   ├── local/        # Entities, DAOs, RoomConverters, BuiltInEqPresets, FreeWaveDatabase
         │       │   ├── preferences/  # DataStore UserPreferences & PreferencesRepository
+        │       │   ├── remote/ytm/   # InnerTubeClient, InnerTubeParsers, YtmModels, YtmRepository
         │       │   └── repository/   # LibraryRepository & EqRepository
-        │       ├── di/               # Hilt DatabaseModule & PlaybackModule
-        │       ├── playback/         # CacheHolder, StreamUriResolver, Services, PlaybackController, SleepTimer
+        │       ├── di/               # Hilt DatabaseModule, NetworkModule & PlaybackModule
+        │       ├── playback/         # CacheHolder, StreamUriResolver, HybridYtmStreamProvider, Services, PlaybackController, SleepTimer
         │       └── ui/
         │           ├── navigation/   # FreeWaveShell, Library picker, Liquid Glass MiniPlayerBar & Player Sheet
-        │           ├── playback/     # PlaybackViewModel
-        │           └── theme/        # AMOLED theme & Modifier.liquidGlass()
+        │           ├── playback/     # PlaybackViewModel & NowPlayingMotionUi
+        │           ├── theme/        # AMOLED theme & Modifier.liquidGlass()
+        │           └── ytm/          # YtmBrowseViewModel, YtmHomeScreen, YtmSearchScreen, YtmBrowseDetailScreen
         └── test/java/com/freewave/app/
-            ├── data/                 # FreeWaveDatabaseTest & PreferencesRepositoryTest
-            └── playback/             # SleepTimerEngineTest, StreamUriResolverTest, CacheIsolationAndPlaybackMapperTest
+            ├── data/                 # FreeWaveDatabaseTest, PreferencesRepositoryTest & InnerTubeParsersTest
+            └── playback/             # SleepTimerEngineTest, StreamUriResolverTest, StreamFormatSelectorTest, HybridYtmStreamProviderTest & DSP tests
 ```
 
 ---

@@ -16,6 +16,7 @@ import javax.inject.Singleton
  */
 interface YtmStreamProvider {
     suspend fun resolveStreamUri(videoId: String): Uri
+    fun invalidate(videoId: String) {}
 }
 
 @Singleton
