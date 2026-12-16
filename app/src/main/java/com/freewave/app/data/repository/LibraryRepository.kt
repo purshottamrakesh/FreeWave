@@ -30,6 +30,14 @@ class LibraryRepository @Inject constructor(
 
     suspend fun upsertTracks(tracks: List<TrackEntity>) = trackDao.upsertAll(tracks)
 
+    suspend fun getTrackById(trackId: String): TrackEntity? = trackDao.getById(trackId)
+
+    suspend fun updateTrackLocalUri(trackId: String, localUri: String?) =
+        trackDao.updateLocalUri(trackId, localUri)
+
+    suspend fun setTrackLiked(trackId: String, liked: Boolean) =
+        trackDao.setLiked(trackId, liked)
+
     suspend fun toggleLike(trackId: String): Boolean {
         val current = trackDao.getById(trackId) ?: return false
         val nextLiked = !current.isLiked

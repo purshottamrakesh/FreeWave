@@ -42,6 +42,9 @@ interface TrackDao {
     @Query("UPDATE tracks SET isLiked = :isLiked WHERE id = :id")
     suspend fun setLiked(id: String, isLiked: Boolean)
 
+    @Query("UPDATE tracks SET localUri = :localUri WHERE id = :id")
+    suspend fun updateLocalUri(id: String, localUri: String?)
+
     @Query("DELETE FROM tracks WHERE id = :id")
     suspend fun deleteById(id: String)
 }

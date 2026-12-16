@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
@@ -37,6 +38,7 @@ import com.freewave.app.data.remote.ytm.YtmItemKind
 import com.freewave.app.data.remote.ytm.YtmShelfEntry
 import com.freewave.app.data.remote.ytm.YtmTrackItem
 import com.freewave.app.playback.PlaybackUiState
+import com.freewave.app.playback.cache.OfflineDownloadEntry
 import com.freewave.app.ui.playback.TrackArtworkBadge
 import com.freewave.app.ui.theme.liquidGlass
 import dev.chrisbanes.haze.HazeState
@@ -45,6 +47,7 @@ import dev.chrisbanes.haze.HazeState
 fun YtmBrowseDetailScreen(
     uiState: YtmDetailUiState,
     playbackState: PlaybackUiState,
+    downloadsById: Map<String, OfflineDownloadEntry> = emptyMap(),
     hazeState: HazeState?,
     contentPadding: PaddingValues,
     onBack: () -> Unit,
@@ -53,6 +56,9 @@ fun YtmBrowseDetailScreen(
     onPlayCollection: (List<YtmTrackItem>, Int) -> Unit,
     onPlayNext: (YtmTrackItem) -> Unit,
     onAddToQueue: (YtmTrackItem) -> Unit,
+    onDownloadTrack: (YtmTrackItem) -> Unit = {},
+    onDownloadAll: (List<YtmTrackItem>) -> Unit = {},
+    onRemoveDownload: (String) -> Unit = {},
     onOpenBrowse: (browseId: String, params: String?) -> Unit,
 ) {
     LazyColumn(
@@ -158,7 +164,7 @@ fun YtmBrowseDetailScreen(
                     }
 
                     if (detail.tracks.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { onPlayCollection(detail.tracks, 0) }) {
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -172,6 +178,11 @@ fun YtmBrowseDetailScreen(
                                 Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Shuffle")
+                            }
+                            OutlinedButton(onClick = { onDownloadAll(detail.tracks) }) {
+                                Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Save")
                             }
                         }
                     }
@@ -188,10 +199,12 @@ fun YtmBrowseDetailScreen(
                     items = detail.tracks,
                     key = { idx, t -> "detail_${idx}_${t.videoId}" },
                 ) { index, track ->
+                    val contentKey = "ytm:${track.videoId}"
                     YtmTrackRow(
                         track = track,
                         isCurrentTrack = playbackState.currentTrack?.ytmVideoId == track.videoId,
                         isPlaying = playbackState.isPlaying,
+                        downloadEntry = downloadsById[contentKey],
                         onPlay = {
                             if (detail.tracks.size > 1) {
                                 onPlayCollection(detail.tracks, index)
@@ -201,6 +214,8 @@ fun YtmBrowseDetailScreen(
                         },
                         onPlayNext = { onPlayNext(track) },
                         onAddToQueue = { onAddToQueue(track) },
+                        onDownload = { onDownloadTrack(track) },
+                        onRemoveDownload = { onRemoveDownload(contentKey) },
                         onOpenBrowse = onOpenBrowse,
                     )
                 }

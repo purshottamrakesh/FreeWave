@@ -16,11 +16,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -41,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import com.freewave.app.data.remote.ytm.YtmItemKind
 import com.freewave.app.data.remote.ytm.YtmShelfEntry
 import com.freewave.app.data.remote.ytm.YtmTrackItem
+import com.freewave.app.playback.cache.OfflineDownloadEntry
+import com.freewave.app.playback.cache.TrackDownloadState
 import com.freewave.app.ui.playback.TrackArtworkBadge
 import com.freewave.app.ui.playback.formatPlaybackDuration
 import com.freewave.app.ui.theme.liquidGlass
@@ -77,9 +82,12 @@ fun YtmTrackRow(
     track: YtmTrackItem,
     isCurrentTrack: Boolean,
     isPlaying: Boolean,
+    downloadEntry: OfflineDownloadEntry? = null,
     onPlay: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
+    onDownload: (() -> Unit)? = null,
+    onRemoveDownload: (() -> Unit)? = null,
     onOpenBrowse: ((browseId: String, params: String?) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -133,6 +141,34 @@ fun YtmTrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        when (downloadEntry?.state) {
+            TrackDownloadState.COMPLETED -> if (onRemoveDownload != null) {
+                IconButton(onClick = onRemoveDownload) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "Saved Offline",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            TrackDownloadState.DOWNLOADING, TrackDownloadState.QUEUED -> Box(
+                modifier = Modifier.size(36.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                )
+            }
+            else -> if (onDownload != null) {
+                IconButton(onClick = onDownload) {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = "Download Offline",
+                    )
+                }
+            }
         }
         IconButton(onClick = onPlayNext) {
             Icon(

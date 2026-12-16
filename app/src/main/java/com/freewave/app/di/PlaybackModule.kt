@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.DownloadManager
+import androidx.media3.exoplayer.scheduler.Requirements
 import com.freewave.app.data.preferences.PreferencesRepository
 import com.freewave.app.playback.cache.CacheHolder
 import com.freewave.app.playback.source.AndroidPoTokenSource
@@ -25,7 +26,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -54,10 +58,20 @@ object PlaybackModule {
     @Provides
     @Singleton
     fun provideOkHttpClient(): OkHttpClient {
+        val dispatcher = Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 12
+        }
         return OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .followRedirects(true)
+            .followSslRedirects(true)
             .build()
     }
 
@@ -101,9 +115,11 @@ object PlaybackModule {
             cacheHolder.downloadDatabaseProvider,
             cacheHolder.downloadCache,
             playbackDataSourceFactory.downloadUpstreamFactory,
-            Executors.newFixedThreadPool(3),
+            Executors.newFixedThreadPool(4),
         ).apply {
-            maxParallelDownloads = 3
+            maxParallelDownloads = 4
+            minRetryCount = 12
+            requirements = Requirements(Requirements.NETWORK)
         }
     }
 }

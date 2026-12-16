@@ -39,9 +39,16 @@ class HybridYtmStreamProvider @Inject constructor(
 
     private val cache = ConcurrentHashMap<Pair<String, StreamingQuality>, CachedStream>()
 
-    override suspend fun resolveStreamUri(videoId: String): Uri {
-        val quality = runCatching { preferencesRepository.preferences.first().streamingQuality }
-            .getOrDefault(StreamingQuality.AUTO)
+    override suspend fun resolveStreamUri(videoId: String): Uri =
+        resolveStreamUri(videoId, forceHighQuality = false)
+
+    override suspend fun resolveStreamUri(videoId: String, forceHighQuality: Boolean): Uri {
+        val quality = if (forceHighQuality) {
+            StreamingQuality.HIGH
+        } else {
+            runCatching { preferencesRepository.preferences.first().streamingQuality }
+                .getOrDefault(StreamingQuality.AUTO)
+        }
 
         val cacheKey = videoId to quality
         val now = System.currentTimeMillis()
@@ -113,6 +120,10 @@ class HybridYtmStreamProvider @Inject constructor(
         StreamingQuality.entries.forEach { quality ->
             cache.remove(videoId to quality)
         }
+    }
+
+    override fun clearAllCached() {
+        cache.clear()
     }
 
     private suspend fun tryInnerTubePlayer(

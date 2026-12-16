@@ -16,7 +16,13 @@ import javax.inject.Singleton
  */
 interface YtmStreamProvider {
     suspend fun resolveStreamUri(videoId: String): Uri
+
+    suspend fun resolveStreamUri(videoId: String, forceHighQuality: Boolean): Uri =
+        resolveStreamUri(videoId)
+
     fun invalidate(videoId: String) {}
+
+    fun clearAllCached() {}
 }
 
 @Singleton
@@ -36,6 +42,7 @@ class OfflineOnlyException(message: String) : IOException(message)
 class StreamUriResolver(
     private val ytmStreamProvider: YtmStreamProvider,
     private val isOfflineOnly: () -> Boolean,
+    private val forceHighQuality: Boolean = false,
 ) : ResolvingDataSource.Resolver {
 
     override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
@@ -49,10 +56,16 @@ class StreamUriResolver(
         }
 
         val videoId = uri.host?.takeIf { it.isNotBlank() }
-            ?: uri.schemeSpecificPart.removePrefix("//").takeIf { it.isNotBlank() }
+            ?: uri.schemeSpecificPart.removePrefix("//").substringBefore('?').takeIf { it.isNotBlank() }
             ?: throw IOException("Invalid ytm URI: $uri")
 
-        val resolved = runBlocking { ytmStreamProvider.resolveStreamUri(videoId) }
+        val resolved = runBlocking {
+            if (forceHighQuality) {
+                ytmStreamProvider.resolveStreamUri(videoId, forceHighQuality = true)
+            } else {
+                ytmStreamProvider.resolveStreamUri(videoId)
+            }
+        }
         val cacheKey = dataSpec.key ?: "ytm:$videoId"
         return dataSpec.buildUpon()
             .setUri(resolved)

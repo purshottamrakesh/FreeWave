@@ -30,9 +30,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Equalizer
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -92,16 +94,27 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.freewave.app.data.local.entity.PlaylistEntity
 import com.freewave.app.data.local.entity.SearchHistoryEntity
 import com.freewave.app.data.local.entity.TrackEntity
+import com.freewave.app.data.preferences.AccountSessionState
 import com.freewave.app.data.preferences.StreamingQuality
+import com.freewave.app.data.remote.spotify.SpotifyCollection
 import com.freewave.app.data.remote.ytm.YtmSearchFilter
 import com.freewave.app.data.remote.ytm.YtmTrackItem
 import com.freewave.app.playback.PlaybackTrack
 import com.freewave.app.playback.PlaybackUiState
 import com.freewave.app.playback.RepeatMode
+import com.freewave.app.playback.cache.OfflineDownloadEntry
+import com.freewave.app.playback.cache.TrackDownloadState
 import com.freewave.app.playback.dsp.AudioDspUiState
 import com.freewave.app.playback.dsp.AudioSpectrumSnapshot
+import com.freewave.app.ui.accounts.AccountSyncUiState
+import com.freewave.app.ui.accounts.AccountSyncViewModel
+import com.freewave.app.ui.accounts.LibraryHubScreen
+import com.freewave.app.ui.accounts.SpotifyImportSheetContent
+import com.freewave.app.ui.accounts.SpotifyImportUiState
+import com.freewave.app.ui.accounts.YtmLoginWebViewDialog
 import com.freewave.app.ui.dsp.AudioDspSheetContent
 import com.freewave.app.ui.playback.AnimatedSegmentedProgressStrip
 import com.freewave.app.ui.playback.AnimatedWaveformScrubber
@@ -156,6 +169,7 @@ private fun ytmDetailRoute(browseId: String, params: String? = null): String {
 fun FreeWaveShell(
     viewModel: PlaybackViewModel = hiltViewModel(),
     ytmViewModel: YtmBrowseViewModel = hiltViewModel(),
+    accountViewModel: AccountSyncViewModel = hiltViewModel(),
 ) {
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val dspState by viewModel.dspState.collectAsStateWithLifecycle()
@@ -167,6 +181,14 @@ fun FreeWaveShell(
     val ytmSearchState by ytmViewModel.searchState.collectAsStateWithLifecycle()
     val recentSearches by ytmViewModel.recentSearches.collectAsStateWithLifecycle()
     val ytmDetailStates by ytmViewModel.detailStates.collectAsStateWithLifecycle()
+    val downloadsById by ytmViewModel.downloadsById.collectAsStateWithLifecycle()
+
+    val playlists by accountViewModel.playlists.collectAsStateWithLifecycle()
+    val selectedPlaylistId by accountViewModel.selectedPlaylistId.collectAsStateWithLifecycle()
+    val selectedPlaylistTracks by accountViewModel.selectedPlaylistTracks.collectAsStateWithLifecycle()
+    val accountSession by accountViewModel.accountSession.collectAsStateWithLifecycle()
+    val accountSyncUiState by accountViewModel.syncUiState.collectAsStateWithLifecycle()
+    val spotifyImportState by accountViewModel.spotifyState.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -195,12 +217,27 @@ fun FreeWaveShell(
         }
     }
 
+    val spotifyFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            accountViewModel.importSpotifyFileUri(uri)
+        }
+    }
+
     FreeWaveShellContent(
         playbackState = playbackState,
         dspState = dspState,
         spectrum = spectrum,
         localTracks = localTracks,
         cacheStats = cacheStats,
+        downloadsById = downloadsById,
+        playlists = playlists,
+        selectedPlaylistId = selectedPlaylistId,
+        selectedPlaylistTracks = selectedPlaylistTracks,
+        accountSession = accountSession,
+        accountSyncUiState = accountSyncUiState,
+        spotifyImportState = spotifyImportState,
         ytmHomeState = ytmHomeState,
         ytmSearchState = ytmSearchState,
         recentSearches = recentSearches,
@@ -218,7 +255,31 @@ fun FreeWaveShell(
         onPlayYtmCollection = ytmViewModel::playTrackCollection,
         onPlayNextYtm = ytmViewModel::playNext,
         onAddToQueueYtm = ytmViewModel::addToQueue,
+        onDownloadYtmTrack = ytmViewModel::downloadTrack,
+        onDownloadYtmCollection = ytmViewModel::downloadTracks,
+        onDownloadCurrentTrack = ytmViewModel::downloadPlaybackTrack,
+        onRemoveDownload = ytmViewModel::removeDownload,
+        onRetryDownload = ytmViewModel::retryDownload,
         onPlayLocalTrack = ytmViewModel::playLocalTrack,
+        onSelectPlaylist = accountViewModel::selectPlaylist,
+        onDeletePlaylist = accountViewModel::deletePlaylist,
+        onPlayPlaylistTracks = accountViewModel::playPlaylistTracks,
+        onDownloadPlaylistTracks = accountViewModel::downloadPlaylistTracks,
+        onDownloadTrackEntity = accountViewModel::downloadTrack,
+        onYtmAuthenticatedCookie = accountViewModel::onYtmCookieCaptured,
+        onSyncYtmLibrary = accountViewModel::syncYtmLibrary,
+        onSignOutYtm = accountViewModel::signOutYtm,
+        onDismissSyncBanner = accountViewModel::clearSyncBanner,
+        onRefreshCacheStats = viewModel::refreshCacheStats,
+        onSpotifyUrlChange = accountViewModel::updateSpotifyUrlInput,
+        onSpotifyImportUrl = { accountViewModel.startSpotifyUrlImport() },
+        onPickSpotifyFile = { spotifyFileLauncher.launch(arrayOf("text/*", "application/json", "*/*")) },
+        onSelectSpotifyCollection = accountViewModel::switchActiveSpotifyCollection,
+        onReplaceSpotifyAlternate = accountViewModel::replaceMatchWithAlternate,
+        onSaveSpotifyPlaylist = accountViewModel::confirmSaveSpotifyPlaylist,
+        onSaveSpotifyByoToken = accountViewModel::saveOptionalSpotifyToken,
+        onClearSpotifyByoToken = accountViewModel::clearSpotifyToken,
+        onResetSpotifyImport = accountViewModel::resetSpotifyImport,
         onPickLocalAudio = { audioPickerLauncher.launch(arrayOf("audio/*")) },
         onPlayLocalAt = viewModel::playLocalLibrary,
         onPlayNext = viewModel::playNext,
@@ -262,6 +323,13 @@ fun FreeWaveShellContent(
     spectrum: AudioSpectrumSnapshot = AudioSpectrumSnapshot.SILENT,
     localTracks: List<TrackEntity>,
     cacheStats: CacheStats,
+    downloadsById: Map<String, OfflineDownloadEntry> = emptyMap(),
+    playlists: List<PlaylistEntity> = emptyList(),
+    selectedPlaylistId: String? = null,
+    selectedPlaylistTracks: List<TrackEntity> = emptyList(),
+    accountSession: AccountSessionState = AccountSessionState(),
+    accountSyncUiState: AccountSyncUiState = AccountSyncUiState(),
+    spotifyImportState: SpotifyImportUiState = SpotifyImportUiState(),
     ytmHomeState: YtmHomeUiState = YtmHomeUiState(),
     ytmSearchState: YtmSearchUiState = YtmSearchUiState(),
     recentSearches: List<SearchHistoryEntity> = emptyList(),
@@ -279,7 +347,31 @@ fun FreeWaveShellContent(
     onPlayYtmCollection: (List<YtmTrackItem>, Int) -> Unit = { _, _ -> },
     onPlayNextYtm: (YtmTrackItem) -> Unit = {},
     onAddToQueueYtm: (YtmTrackItem) -> Unit = {},
+    onDownloadYtmTrack: (YtmTrackItem) -> Unit = {},
+    onDownloadYtmCollection: (List<YtmTrackItem>) -> Unit = {},
+    onDownloadCurrentTrack: (PlaybackTrack) -> Unit = {},
+    onRemoveDownload: (String) -> Unit = {},
+    onRetryDownload: (String) -> Unit = {},
     onPlayLocalTrack: (TrackEntity) -> Unit = {},
+    onSelectPlaylist: (String?) -> Unit = {},
+    onDeletePlaylist: (String) -> Unit = {},
+    onPlayPlaylistTracks: (List<TrackEntity>, Int) -> Unit = { _, _ -> },
+    onDownloadPlaylistTracks: (List<TrackEntity>) -> Unit = {},
+    onDownloadTrackEntity: (TrackEntity) -> Unit = {},
+    onYtmAuthenticatedCookie: (String, String) -> Unit = { _, _ -> },
+    onSyncYtmLibrary: () -> Unit = {},
+    onSignOutYtm: () -> Unit = {},
+    onDismissSyncBanner: () -> Unit = {},
+    onRefreshCacheStats: () -> Unit = {},
+    onSpotifyUrlChange: (String) -> Unit = {},
+    onSpotifyImportUrl: () -> Unit = {},
+    onPickSpotifyFile: () -> Unit = {},
+    onSelectSpotifyCollection: (SpotifyCollection) -> Unit = {},
+    onReplaceSpotifyAlternate: (Int, YtmTrackItem) -> Unit = { _, _ -> },
+    onSaveSpotifyPlaylist: (Boolean, Boolean) -> Unit = { _, _ -> },
+    onSaveSpotifyByoToken: (String) -> Unit = {},
+    onClearSpotifyByoToken: () -> Unit = {},
+    onResetSpotifyImport: () -> Unit = {},
     onPickLocalAudio: () -> Unit,
     onPlayLocalAt: (Int) -> Unit,
     onPlayNext: (TrackEntity) -> Unit,
@@ -319,6 +411,8 @@ fun FreeWaveShellContent(
     val hazeState = rememberHazeState()
     var showPlayerSheet by remember { mutableStateOf(false) }
     var showEqSheet by remember { mutableStateOf(false) }
+    var showYtmLoginDialog by remember { mutableStateOf(false) }
+    var showSpotifySheet by remember { mutableStateOf(false) }
     val artworkById = remember(localTracks) { localTracks.associate { it.id to it.artworkUrl } }
 
     Scaffold(
@@ -387,6 +481,7 @@ fun FreeWaveShellContent(
                     YtmHomeScreen(
                         uiState = ytmHomeState,
                         playbackState = playbackState,
+                        downloadsById = downloadsById,
                         hazeState = hazeState,
                         contentPadding = innerPadding,
                         onRefresh = onRefreshHome,
@@ -394,6 +489,8 @@ fun FreeWaveShellContent(
                         onPlayTrack = onPlayYtmTrack,
                         onPlayNext = onPlayNextYtm,
                         onAddToQueue = onAddToQueueYtm,
+                        onDownloadTrack = onDownloadYtmTrack,
+                        onRemoveDownload = onRemoveDownload,
                         onOpenBrowse = openBrowseDetail,
                     )
                 }
@@ -402,6 +499,7 @@ fun FreeWaveShellContent(
                         uiState = ytmSearchState,
                         recentSearches = recentSearches,
                         playbackState = playbackState,
+                        downloadsById = downloadsById,
                         hazeState = hazeState,
                         contentPadding = innerPadding,
                         onQueryChange = onSearchQueryChange,
@@ -412,6 +510,8 @@ fun FreeWaveShellContent(
                         onPlayYtmTrack = onPlayYtmTrack,
                         onPlayNext = onPlayNextYtm,
                         onAddToQueue = onAddToQueueYtm,
+                        onDownloadTrack = onDownloadYtmTrack,
+                        onRemoveDownload = onRemoveDownload,
                         onPlayLocalTrack = onPlayLocalTrack,
                         onOpenBrowse = openBrowseDetail,
                     )
@@ -443,6 +543,7 @@ fun FreeWaveShellContent(
                     YtmBrowseDetailScreen(
                         uiState = detailUiState,
                         playbackState = playbackState,
+                        downloadsById = downloadsById,
                         hazeState = hazeState,
                         contentPadding = innerPadding,
                         onBack = { navController.popBackStack() },
@@ -451,17 +552,40 @@ fun FreeWaveShellContent(
                         onPlayCollection = onPlayYtmCollection,
                         onPlayNext = onPlayNextYtm,
                         onAddToQueue = onAddToQueueYtm,
+                        onDownloadTrack = onDownloadYtmTrack,
+                        onDownloadAll = onDownloadYtmCollection,
+                        onRemoveDownload = onRemoveDownload,
                         onOpenBrowse = openBrowseDetail,
                     )
                 }
                 composable(TopRoute.Library.route) {
-                    LibraryScreen(
+                    LibraryHubScreen(
+                        playlists = playlists,
+                        selectedPlaylistId = selectedPlaylistId,
+                        selectedPlaylistTracks = selectedPlaylistTracks,
+                        downloadsById = downloadsById,
                         localTracks = localTracks,
+                        accountSession = accountSession,
+                        syncUiState = accountSyncUiState,
+                        playbackState = playbackState,
+                        hazeState = hazeState,
                         contentPadding = innerPadding,
-                        onPickLocalAudio = onPickLocalAudio,
-                        onPlayLocalAt = onPlayLocalAt,
+                        onSelectPlaylist = onSelectPlaylist,
+                        onDeletePlaylist = onDeletePlaylist,
+                        onPlayPlaylistTracks = onPlayPlaylistTracks,
+                        onDownloadPlaylistTracks = onDownloadPlaylistTracks,
+                        onDownloadTrack = onDownloadTrackEntity,
+                        onRemoveDownload = onRemoveDownload,
+                        onRetryDownload = onRetryDownload,
                         onPlayNext = onPlayNext,
                         onAddToQueue = onAddToQueue,
+                        onPickLocalAudio = onPickLocalAudio,
+                        onPlayLocalAt = onPlayLocalAt,
+                        onOpenYtmLogin = { showYtmLoginDialog = true },
+                        onSyncYtmLibrary = onSyncYtmLibrary,
+                        onSignOutYtm = onSignOutYtm,
+                        onOpenSpotifyImport = { showSpotifySheet = true },
+                        onDismissSyncBanner = onDismissSyncBanner,
                     )
                 }
                 composable(TopRoute.Settings.route) {
@@ -469,6 +593,7 @@ fun FreeWaveShellContent(
                         cacheStats = cacheStats,
                         dspState = dspState,
                         contentPadding = innerPadding,
+                        onRefreshCacheStats = onRefreshCacheStats,
                         onClearStreamCache = onClearStreamCache,
                         onSetStreamingQuality = onSetStreamingQuality,
                         onSetOfflineOnly = onSetOfflineOnly,
@@ -490,6 +615,7 @@ fun FreeWaveShellContent(
                 spectrum = spectrum,
                 activePresetName = dspState.effectivePreset.name,
                 artworkById = artworkById,
+                downloadsById = downloadsById,
                 onTogglePlayPause = onTogglePlayPause,
                 onSkipNext = onSkipNext,
                 onSkipPrevious = onSkipPrevious,
@@ -498,10 +624,45 @@ fun FreeWaveShellContent(
                 onCycleRepeat = onCycleRepeat,
                 onSkipToQueueIndex = onSkipToQueueIndex,
                 onRemoveFromQueue = onRemoveFromQueue,
+                onDownloadCurrentTrack = onDownloadCurrentTrack,
+                onRemoveDownload = onRemoveDownload,
                 onStartSleepTimer = onStartSleepTimer,
                 onStartCustomSleepTimer = onStartCustomSleepTimer,
                 onCancelSleepTimer = onCancelSleepTimer,
                 onOpenAudioDsp = { showEqSheet = true },
+            )
+        }
+    }
+
+    if (showYtmLoginDialog) {
+        YtmLoginWebViewDialog(
+            onDismiss = { showYtmLoginDialog = false },
+            onAuthenticatedCookie = { cookie, label ->
+                showYtmLoginDialog = false
+                onYtmAuthenticatedCookie(cookie, label)
+            },
+        )
+    }
+
+    if (showSpotifySheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSpotifySheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            SpotifyImportSheetContent(
+                state = spotifyImportState,
+                hasByoSpotifyToken = accountSession.spotifyTokenConfigured,
+                onUrlChange = onSpotifyUrlChange,
+                onImportUrl = onSpotifyImportUrl,
+                onPickCsvOrJsonFile = onPickSpotifyFile,
+                onSelectCollection = onSelectSpotifyCollection,
+                onReplaceAlternate = onReplaceSpotifyAlternate,
+                onSavePlaylist = onSaveSpotifyPlaylist,
+                onSaveByoToken = onSaveSpotifyByoToken,
+                onClearByoToken = onClearSpotifyByoToken,
+                onReset = onResetSpotifyImport,
+                onClose = { showSpotifySheet = false },
             )
         }
     }
@@ -654,121 +815,19 @@ private fun MiniPlayerBar(
 }
 
 @Composable
-private fun LibraryScreen(
-    localTracks: List<TrackEntity>,
-    contentPadding: PaddingValues,
-    onPickLocalAudio: () -> Unit,
-    onPlayLocalAt: (Int) -> Unit,
-    onPlayNext: (TrackEntity) -> Unit,
-    onAddToQueue: (TrackEntity) -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = contentPadding.calculateTopPadding() + 16.dp,
-            bottom = contentPadding.calculateBottomPadding() + 16.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Library",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "${localTracks.size} local track(s) imported",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
-                    )
-                }
-                Button(onClick = onPickLocalAudio) {
-                    Icon(Icons.Rounded.FolderOpen, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Pick Audio")
-                }
-            }
-        }
-
-        if (localTracks.isEmpty()) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 48.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "Tap \"Pick Audio\" to load MP3, FLAC, M4A, or WAV files from your device and test background Media3 playback.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f),
-                    )
-                }
-            }
-        } else {
-            itemsIndexed(localTracks, key = { _, track -> track.id }) { index, track ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))
-                        .clickable { onPlayLocalAt(index) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TrackArtworkBadge(
-                        artworkUri = track.artworkUrl,
-                        seedKey = track.id,
-                        isPlaying = false,
-                        size = 44.dp,
-                        cornerRadius = 10.dp,
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "${track.artist} • ${formatPlaybackDuration(track.durationMs)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    IconButton(onClick = { onPlayNext(track) }) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Play Next")
-                    }
-                    IconButton(onClick = { onAddToQueue(track) }) {
-                        Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Add to Queue")
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun SettingsCacheScreen(
     cacheStats: CacheStats,
     dspState: AudioDspUiState,
     contentPadding: PaddingValues,
+    onRefreshCacheStats: () -> Unit,
     onClearStreamCache: () -> Unit,
     onSetStreamingQuality: (StreamingQuality) -> Unit,
     onSetOfflineOnly: (Boolean) -> Unit,
     onOpenAudioDsp: () -> Unit,
 ) {
+    LaunchedEffect(Unit) {
+        onRefreshCacheStats()
+    }
     val preset = dspState.effectivePreset
     val prefs = dspState.preferences
     Column(
@@ -869,6 +928,7 @@ private fun NowPlayingSheetContent(
     spectrum: AudioSpectrumSnapshot,
     activePresetName: String,
     artworkById: Map<String, String?>,
+    downloadsById: Map<String, OfflineDownloadEntry> = emptyMap(),
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -877,6 +937,8 @@ private fun NowPlayingSheetContent(
     onCycleRepeat: () -> Unit,
     onSkipToQueueIndex: (Int) -> Unit,
     onRemoveFromQueue: (Int) -> Unit,
+    onDownloadCurrentTrack: (PlaybackTrack) -> Unit = {},
+    onRemoveDownload: (String) -> Unit = {},
     onStartSleepTimer: (Int) -> Unit,
     onStartCustomSleepTimer: (Long) -> Unit,
     onCancelSleepTimer: () -> Unit,
@@ -941,6 +1003,28 @@ private fun NowPlayingSheetContent(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (track != null && !track.isLocal) {
+                val dl = downloadsById[track.cacheKey]
+                when (dl?.state) {
+                    TrackDownloadState.COMPLETED -> IconButton(onClick = { onRemoveDownload(track.cacheKey) }) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Saved Offline",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    TrackDownloadState.DOWNLOADING, TrackDownloadState.QUEUED -> CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    else -> IconButton(onClick = { onDownloadCurrentTrack(track) }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = "Download Offline",
+                        )
+                    }
+                }
             }
             if (playbackState.queue.isNotEmpty() && playbackState.currentIndex >= 0) {
                 Surface(

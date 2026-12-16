@@ -34,7 +34,12 @@ class PlaybackDataSourceFactory(
 
     private val networkUpstreamFactory: DataSource.Factory = ResolvingDataSource.Factory(
         OkHttpDataSource.Factory(okHttpClient),
-        StreamUriResolver(ytmStreamProvider, isOfflineOnly),
+        StreamUriResolver(ytmStreamProvider, isOfflineOnly, forceHighQuality = false),
+    )
+
+    private val downloadHighQualityUpstreamFactory: DataSource.Factory = ResolvingDataSource.Factory(
+        OkHttpDataSource.Factory(okHttpClient),
+        StreamUriResolver(ytmStreamProvider, isOfflineOnly, forceHighQuality = true),
     )
 
     private val streamCacheFactory: CacheDataSource.Factory = CacheDataSource.Factory()
@@ -51,7 +56,7 @@ class PlaybackDataSourceFactory(
         .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
     val downloadUpstreamFactory: DataSource.Factory
-        get() = networkUpstreamFactory
+        get() = downloadHighQualityUpstreamFactory
 
     override fun createDataSource(): DataSource = SchemeRoutingDataSource(
         localDelegate = localDataSourceFactory.createDataSource(),

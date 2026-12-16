@@ -49,6 +49,7 @@ import com.freewave.app.data.remote.ytm.YtmSearchFilter
 import com.freewave.app.data.remote.ytm.YtmShelfEntry
 import com.freewave.app.data.remote.ytm.YtmTrackItem
 import com.freewave.app.playback.PlaybackUiState
+import com.freewave.app.playback.cache.OfflineDownloadEntry
 import com.freewave.app.ui.playback.TrackArtworkBadge
 import com.freewave.app.ui.playback.formatPlaybackDuration
 import dev.chrisbanes.haze.HazeState
@@ -59,6 +60,7 @@ fun YtmSearchScreen(
     uiState: YtmSearchUiState,
     recentSearches: List<SearchHistoryEntity>,
     playbackState: PlaybackUiState,
+    downloadsById: Map<String, OfflineDownloadEntry> = emptyMap(),
     hazeState: HazeState?,
     contentPadding: PaddingValues,
     onQueryChange: (String) -> Unit,
@@ -69,6 +71,8 @@ fun YtmSearchScreen(
     onPlayYtmTrack: (YtmTrackItem) -> Unit,
     onPlayNext: (YtmTrackItem) -> Unit,
     onAddToQueue: (YtmTrackItem) -> Unit,
+    onDownloadTrack: (YtmTrackItem) -> Unit = {},
+    onRemoveDownload: (String) -> Unit = {},
     onPlayLocalTrack: (TrackEntity) -> Unit,
     onOpenBrowse: (browseId: String, params: String?) -> Unit,
 ) {
@@ -273,13 +277,17 @@ fun YtmSearchScreen(
                 items = results.tracks,
                 key = { "ytm_search_${it.videoId}" },
             ) { track ->
+                val contentKey = "ytm:${track.videoId}"
                 YtmTrackRow(
                     track = track,
                     isCurrentTrack = playbackState.currentTrack?.ytmVideoId == track.videoId,
                     isPlaying = playbackState.isPlaying,
+                    downloadEntry = downloadsById[contentKey],
                     onPlay = { onPlayYtmTrack(track) },
                     onPlayNext = { onPlayNext(track) },
                     onAddToQueue = { onAddToQueue(track) },
+                    onDownload = { onDownloadTrack(track) },
+                    onRemoveDownload = { onRemoveDownload(contentKey) },
                     onOpenBrowse = onOpenBrowse,
                 )
             }

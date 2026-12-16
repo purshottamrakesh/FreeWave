@@ -12,6 +12,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -34,6 +35,8 @@ import com.freewave.app.playback.dsp.AudioEffectsController
 import com.freewave.app.playback.dsp.CrossfadeRampController
 import com.freewave.app.playback.dsp.SpatialAudioProcessor
 import com.freewave.app.playback.dsp.computeReplayGainLinear
+import com.freewave.app.playback.source.FreeWaveLoadErrorHandlingPolicy
+import com.freewave.app.playback.source.NetworkResilienceMonitor
 import com.freewave.app.playback.source.PlaybackDataSourceFactory
 import com.freewave.app.playback.source.YtmStreamProvider
 import com.freewave.app.playback.toMediaItem
@@ -73,6 +76,9 @@ class FreeWavePlaybackService : MediaSessionService() {
     @Inject
     lateinit var ytmStreamProvider: YtmStreamProvider
 
+    @Inject
+    lateinit var networkResilienceMonitor: NetworkResilienceMonitor
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaSession: MediaSession? = null
@@ -80,6 +86,9 @@ class FreeWavePlaybackService : MediaSessionService() {
 
     @Volatile
     private var currentTrackLoudnessDb: Float? = null
+
+    @Volatile
+    private var pendingNetworkRecovery: Pair<Int, Long>? = null
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -111,12 +120,23 @@ class FreeWavePlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 60_000, 1_500, 2_500)
+            .build()
+
+        val loadErrorHandlingPolicy = FreeWaveLoadErrorHandlingPolicy { uri, _ ->
+            networkResilienceMonitor.onHttpAuthOrSocketStale(uri)
+        }
+
         val player = ExoPlayer.Builder(this, renderersFactory)
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setMediaSourceFactory(
-                DefaultMediaSourceFactory(this).setDataSourceFactory(playbackDataSourceFactory),
+                DefaultMediaSourceFactory(this)
+                    .setDataSourceFactory(playbackDataSourceFactory)
+                    .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy),
             )
             .build()
 
@@ -179,7 +199,24 @@ class FreeWavePlaybackService : MediaSessionService() {
             override fun onPlayerError(error: PlaybackException) {
                 val uriStr = player.currentMediaItem?.localConfiguration?.uri?.toString() ?: return
                 if (uriStr.startsWith("ytm://")) {
-                    ytmStreamProvider.invalidate(uriStr.removePrefix("ytm://"))
+                    val videoId = uriStr.removePrefix("ytm://").substringBefore('?')
+                    ytmStreamProvider.invalidate(videoId)
+                    if (player.playWhenReady) {
+                        val recoveryPos = player.currentPosition.coerceAtLeast(0L)
+                        pendingNetworkRecovery = player.currentMediaItemIndex to recoveryPos
+                        if (networkResilienceMonitor.isNetworkAvailable.value) {
+                            mainScope.launch {
+                                kotlinx.coroutines.delay(900L)
+                                attemptNetworkRecovery(player)
+                            }
+                        }
+                    }
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
+                    pendingNetworkRecovery = null
                 }
             }
         })
@@ -203,6 +240,38 @@ class FreeWavePlaybackService : MediaSessionService() {
 
         observePreferences(player, crossfadeController)
         observeSleepTimerNotificationUpdates()
+        observeNetworkRecovery(player)
+    }
+
+    private fun observeNetworkRecovery(player: ExoPlayer) {
+        mainScope.launch {
+            var lastEpoch = networkResilienceMonitor.networkEpoch.value
+            networkResilienceMonitor.networkEpoch.collect { epoch ->
+                if (epoch != lastEpoch) {
+                    lastEpoch = epoch
+                    if (networkResilienceMonitor.isNetworkAvailable.value) {
+                        attemptNetworkRecovery(player)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun attemptNetworkRecovery(player: ExoPlayer) {
+        val pending = pendingNetworkRecovery ?: return
+        val (index, positionMs) = pending
+        if (index !in 0 until player.mediaItemCount) {
+            pendingNetworkRecovery = null
+            return
+        }
+        if (player.playerError == null && player.playbackState != Player.STATE_IDLE) {
+            pendingNetworkRecovery = null
+            return
+        }
+        pendingNetworkRecovery = null
+        player.seekTo(index, positionMs)
+        player.prepare()
+        player.play()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =

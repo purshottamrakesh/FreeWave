@@ -1,5 +1,7 @@
 package com.freewave.app.di
 
+import com.freewave.app.data.preferences.SecureTokenVault
+import com.freewave.app.data.preferences.TokenCredentialStore
 import com.freewave.app.data.remote.ytm.InnerTubeApi
 import com.freewave.app.data.remote.ytm.InnerTubeClient
 import com.freewave.app.data.remote.ytm.InnerTubeParsers
@@ -21,6 +23,10 @@ abstract class NetworkBindModule {
     @Binds
     @Singleton
     abstract fun bindInnerTubeApi(impl: InnerTubeClient): InnerTubeApi
+
+    @Binds
+    @Singleton
+    abstract fun bindTokenCredentialStore(impl: SecureTokenVault): TokenCredentialStore
 }
 
 @Module

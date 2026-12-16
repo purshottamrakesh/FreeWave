@@ -1,6 +1,7 @@
 package com.freewave.app.data.remote.ytm
 
 import android.util.Log
+import com.freewave.app.data.preferences.TokenCredentialStore
 import io.ktor.client.HttpClient
 import io.ktor.client.request.headers
 import io.ktor.client.request.parameter
@@ -100,6 +101,7 @@ interface InnerTubeApi {
 @Singleton
 class InnerTubeClient @Inject constructor(
     private val httpClient: HttpClient,
+    private val tokenStore: TokenCredentialStore,
 ) : InnerTubeApi {
 
     private val visitorMutex = Mutex()
@@ -235,8 +237,10 @@ class InnerTubeClient @Inject constructor(
                 append("X-YouTube-Client-Name", profile.xClientNameId)
                 append("X-YouTube-Client-Version", profile.clientVersion)
                 if (profile.sendBrowserOrigin) {
-                    append(HttpHeaders.Origin, "https://music.youtube.com")
-                    append(HttpHeaders.Referrer, "https://music.youtube.com/")
+                    append(HttpHeaders.Origin, SapisidHashUtil.YTM_ORIGIN)
+                    append(HttpHeaders.Referrer, "${SapisidHashUtil.YTM_ORIGIN}/")
+                    SapisidHashUtil.buildAuthHeaders(tokenStore.getYtmCookieHeader())
+                        .forEach { (key, value) -> append(key, value) }
                 }
                 append("Accept-Language", "en-US,en;q=0.9")
             }

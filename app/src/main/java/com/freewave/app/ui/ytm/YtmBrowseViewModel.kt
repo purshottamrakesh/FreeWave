@@ -12,6 +12,9 @@ import com.freewave.app.data.remote.ytm.YtmSearchResults
 import com.freewave.app.data.remote.ytm.YtmTrackItem
 import com.freewave.app.data.repository.LibraryRepository
 import com.freewave.app.playback.PlaybackController
+import com.freewave.app.playback.PlaybackTrack
+import com.freewave.app.playback.cache.OfflineDownloadEntry
+import com.freewave.app.playback.cache.OfflineDownloadRepository
 import com.freewave.app.playback.toPlaybackTrack
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,7 +56,11 @@ class YtmBrowseViewModel @Inject constructor(
     private val ytmRepository: YtmRepository,
     private val libraryRepository: LibraryRepository,
     private val playbackController: PlaybackController,
+    private val offlineDownloadRepository: OfflineDownloadRepository,
 ) : ViewModel() {
+
+    val downloadsById: StateFlow<Map<String, OfflineDownloadEntry>> =
+        offlineDownloadRepository.downloadsById
 
     private val _homeState = MutableStateFlow(YtmHomeUiState(isLoading = true))
     val homeState: StateFlow<YtmHomeUiState> = _homeState.asStateFlow()
@@ -276,6 +283,26 @@ class YtmBrowseViewModel @Inject constructor(
 
     fun playLocalTrack(track: TrackEntity) {
         playbackController.playTrack(track.toPlaybackTrack())
+    }
+
+    fun downloadTrack(track: YtmTrackItem) {
+        offlineDownloadRepository.downloadTrack(track)
+    }
+
+    fun downloadTracks(tracks: List<YtmTrackItem>) {
+        offlineDownloadRepository.downloadTracks(tracks.map { it.toTrackEntity() })
+    }
+
+    fun removeDownload(contentId: String) {
+        offlineDownloadRepository.removeDownload(contentId)
+    }
+
+    fun retryDownload(contentId: String) {
+        offlineDownloadRepository.retryDownload(contentId)
+    }
+
+    fun downloadPlaybackTrack(track: PlaybackTrack) {
+        offlineDownloadRepository.downloadPlaybackTrack(track)
     }
 
     companion object {

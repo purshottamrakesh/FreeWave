@@ -33,12 +33,14 @@ import androidx.compose.ui.unit.dp
 import com.freewave.app.data.remote.ytm.YtmShelfEntry
 import com.freewave.app.data.remote.ytm.YtmTrackItem
 import com.freewave.app.playback.PlaybackUiState
+import com.freewave.app.playback.cache.OfflineDownloadEntry
 import dev.chrisbanes.haze.HazeState
 
 @Composable
 fun YtmHomeScreen(
     uiState: YtmHomeUiState,
     playbackState: PlaybackUiState,
+    downloadsById: Map<String, OfflineDownloadEntry> = emptyMap(),
     hazeState: HazeState?,
     contentPadding: PaddingValues,
     onRefresh: () -> Unit,
@@ -46,6 +48,8 @@ fun YtmHomeScreen(
     onPlayTrack: (YtmTrackItem) -> Unit,
     onPlayNext: (YtmTrackItem) -> Unit,
     onAddToQueue: (YtmTrackItem) -> Unit,
+    onDownloadTrack: (YtmTrackItem) -> Unit = {},
+    onRemoveDownload: (String) -> Unit = {},
     onOpenBrowse: (browseId: String, params: String?) -> Unit,
 ) {
     LazyColumn(
@@ -145,13 +149,17 @@ fun YtmHomeScreen(
                     key = { "${section.title}_track_${it.videoId}" },
                 ) { track ->
                     val current = playbackState.currentTrack?.ytmVideoId == track.videoId
+                    val contentKey = "ytm:${track.videoId}"
                     YtmTrackRow(
                         track = track,
                         isCurrentTrack = current,
                         isPlaying = playbackState.isPlaying,
+                        downloadEntry = downloadsById[contentKey],
                         onPlay = { onPlayTrack(track) },
                         onPlayNext = { onPlayNext(track) },
                         onAddToQueue = { onAddToQueue(track) },
+                        onDownload = { onDownloadTrack(track) },
+                        onRemoveDownload = { onRemoveDownload(contentKey) },
                         onOpenBrowse = onOpenBrowse,
                     )
                 }

@@ -25,7 +25,7 @@
 
 ## ✨ Highlights & Planned Architecture
 
-> **Development Status:** FreeWave is actively being built in **8 modular, verified chunks**. **Chunks 1–5** are implemented (Chunks 1–4 live-verified on device; Chunk 5 compiled & JVM-tested across 38 unit tests, ready for live USB device verification), and **Chunks 6–8** are on the roadmap.
+> **Development Status:** FreeWave is actively being built in **8 modular, verified chunks**. **Chunks 1–6** are implemented (Chunks 1–4 live-verified on device; Chunks 5–6 compiled & JVM-tested across **49 unit tests**, ready for combined live USB phone verification), and **Chunks 7–8** are on the roadmap.
 
 | Domain | Architecture & Capabilities | Status |
 | :--- | :--- | :---: |
@@ -34,9 +34,10 @@
 | **Media3 Playback & Caching** | `FreeWavePlaybackService` (`MediaSessionService` + `FreeWaveBitmapLoader` + `FreeWaveMediaNotificationProvider`), `FreeWaveDownloadService`, lazy `ResolvingDataSource` for `ytm://` URIs, isolated LRU stream cache vs. `NoOpCacheEvictor` offline downloads, `PlaybackController`, `SleepTimerController` (presets + Custom duration dialog) & Library local audio picker | ✅ Done *(Chunk 3)* |
 | **On-Device Audio DSP** | Custom **Mid-Side Stereo Widener + Binaural Crossfeed + 12-Band PCM Spectrum** `SpatialAudioProcessor`, **15-band EQ** (`25 Hz – 16 kHz`) + 3-band MBC + Limiter via `DynamicsProcessing`, `AutoEqParser`, Skip Silence, Crossfade, ReplayGain/LUFS, `SpatializerHelper` & interactive `AudioDspSheet` | ✅ Done *(Chunk 4)* |
 | **Hybrid YouTube Music** | Ktor `InnerTubeClient` (`WEB_REMIX` browse/search/next + `IOS`/`ANDROID`/`ANDROID_VR` multi-client player) + `NewPipeExtractor v0.27.0` cipher/`n`-param deciphering + on-device `WebView` `AndroidPoTokenSource` + `YtmHomeScreen`/`YtmSearchScreen`/`YtmBrowseDetailScreen` & radio queue | ✅ Built & JVM-Tested *(Chunk 5)* |
-| **Account & Playlist Sync** | YTM session cookie sync (`SAPISIDHASH`) + **$0 Spotify import** (public URL embed parser + Exportify CSV/JSON + fuzzy YTM track matcher) | ⏳ Planned *(Chunk 6)* |
+| **Account & Playlist Sync** | Keystore-encrypted YTM cookie sync (`SAPISIDHASH` + Liked Music/Playlists) + **$0 Spotify import** (`__NEXT_DATA__` public URL parser + Exportify CSV / GDPR JSON + fuzzy YTM matcher & swap review) | ✅ Built & JVM-Tested *(Chunk 6)* |
+| **Offline Downloads & Network Resilience** | Always-highest-bitrate offline downloads via `DownloadManager` (4 parallel workers) + automatic export to `Music/FreeWave` phone storage, HTTP/2 OkHttp pooling & `ConnectivityManager` seamless Wi-Fi ↔ 5G switch recovery | ✅ Built & JVM-Tested *(Chunk 6 + Early 8)* |
 | **Rich Media Now Playing** | Time-synced `.lrc` lyrics (`LRCLIB`), dynamic `Palette` gradients, AGSL `RuntimeShader` refraction, seamless Audio ↔ Music Video switching | ⏳ Planned *(Chunk 7)* |
-| **Local Library & Release** | `MediaStore` local FLAC/MP3/AAC/OGG scanner, offline download queue manager, R8 release optimization & signed APK workflow | ⏳ Planned *(Chunk 8)* |
+| **Local Library & Release** | `MediaStore` local FLAC/MP3/AAC/OGG auto-scanner, R8 release optimization & signed APK workflow | ⏳ Planned *(Chunk 8)* |
 
 ---
 
@@ -49,7 +50,7 @@ Detailed technical specifications for every phase live in [docs/IMPLEMENTATION_P
 - [x] **Chunk 3:** Media3 Playback Engine, Isolated Stream/Download Caches, Rich Artwork Notification, Animated Waveform Playing UI & Custom Sleep Timer *(17/17 JVM unit tests + live phone verification passing on Android 16)*
 - [x] **Chunk 4:** Audio DSP Engine (Mid-Side Spatializer, `DynamicsProcessing` 15-Band EQ, AutoEQ, Crossfade & Live Spectrum UI) *(25/25 JVM unit tests + live phone verification passing on Android 16)*
 - [x] **Chunk 5:** Hybrid YouTube Music (`InnerTube` + `NewPipeExtractor v0.27.0` + `poToken`) *(38/38 JVM unit tests + `assembleDebug` passing; ready for live phone streaming test when USB connected)*
-- [ ] **Chunk 6:** Account Integrations (YTM Cookie Sync + Key-Free Spotify URL/CSV Import)
+- [x] **Chunk 6:** Account Integrations, Max-Quality Offline Downloads & Network-Switch Resilience *(49/49 JVM unit tests + `assembleDebug` passing; ready for combined Chunk 5+6 live phone verification)*
 - [ ] **Chunk 7:** Synced Lyrics (`LRCLIB`), Music Video Toggle & AGSL Liquid Glass Now Playing
 - [ ] **Chunk 8:** Local `MediaStore` Scanner, Offline Downloads Manager & R8 Release Build
 
@@ -87,19 +88,22 @@ FreeWave/
         │       ├── MainActivity.kt
         │       ├── data/
         │       │   ├── local/        # Entities, DAOs, RoomConverters, BuiltInEqPresets, FreeWaveDatabase
-        │       │   ├── preferences/  # DataStore UserPreferences & PreferencesRepository
-        │       │   ├── remote/ytm/   # InnerTubeClient, InnerTubeParsers, YtmModels, YtmRepository
+        │       │   ├── preferences/  # DataStore UserPreferences, PreferencesRepository & SecureTokenVault (AES-GCM)
+        │       │   ├── remote/
+        │       │   │   ├── spotify/  # SpotifyParsers, SpotifyToYtmMatcher & SpotifyImportService ($0 URL/CSV/JSON)
+        │       │   │   └── ytm/      # InnerTubeClient, SapisidHashUtil, InnerTubeParsers & YtmRepository
         │       │   └── repository/   # LibraryRepository & EqRepository
         │       ├── di/               # Hilt DatabaseModule, NetworkModule & PlaybackModule
-        │       ├── playback/         # CacheHolder, StreamUriResolver, HybridYtmStreamProvider, Services, PlaybackController, SleepTimer
+        │       ├── playback/         # CacheHolder, OfflineDownloadRepository, NetworkResilienceMonitor, FreeWaveLoadErrorHandlingPolicy, Services
         │       └── ui/
-        │           ├── navigation/   # FreeWaveShell, Library picker, Liquid Glass MiniPlayerBar & Player Sheet
+        │           ├── accounts/     # AccountSyncViewModel, LibraryHubScreen, SpotifyImportSheet & YtmLoginWebViewDialog
+        │           ├── navigation/   # FreeWaveShell, Liquid Glass MiniPlayerBar, Player Sheet & Settings
         │           ├── playback/     # PlaybackViewModel & NowPlayingMotionUi
         │           ├── theme/        # AMOLED theme & Modifier.liquidGlass()
         │           └── ytm/          # YtmBrowseViewModel, YtmHomeScreen, YtmSearchScreen, YtmBrowseDetailScreen
         └── test/java/com/freewave/app/
-            ├── data/                 # FreeWaveDatabaseTest, PreferencesRepositoryTest & InnerTubeParsersTest
-            └── playback/             # SleepTimerEngineTest, StreamUriResolverTest, StreamFormatSelectorTest, HybridYtmStreamProviderTest & DSP tests
+            ├── data/                 # Room, DataStore, InnerTubeParsers, SapisidHashUtil, SpotifyParsers & Matcher tests
+            └── playback/             # SleepTimer, StreamUriResolver, OfflineDownloadAndResilience, HybridYtmStreamProvider & DSP tests
 ```
 
 ---
