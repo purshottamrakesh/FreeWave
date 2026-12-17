@@ -88,6 +88,7 @@ fun YtmTrackRow(
     onDownload: (() -> Unit)? = null,
     onRemoveDownload: (() -> Unit)? = null,
     onOpenBrowse: ((browseId: String, params: String?) -> Unit)? = null,
+    showInlinePlayNext: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
@@ -165,11 +166,13 @@ fun YtmTrackRow(
                 onRemoveOrCancel = { onRemoveDownload?.invoke() },
             )
         }
-        IconButton(onClick = onPlayNext) {
-            Icon(
-                imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = "Play Next",
-            )
+        if (showInlinePlayNext) {
+            IconButton(onClick = onPlayNext) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Play Next",
+                )
+            }
         }
         Box {
             IconButton(onClick = { menuExpanded = true }) {

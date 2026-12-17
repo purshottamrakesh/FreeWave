@@ -25,11 +25,11 @@
 
 ## ✨ Highlights & Planned Architecture
 
-> **Development Status:** FreeWave is actively being built in **19 modular, verified chunks** (`<= 30 min` each). **Chunks 1–11** are complete and verified (`75/75` JVM unit tests passing across 19 suites; Chunks 1–6 live-verified on physical Android 16 hardware). **Chunks 12–19** remain, starting with the Clean Liquid Glass Home Studio, Permissions & Official App Icon.
+> **Development Status:** FreeWave is actively being built in **19 modular, verified chunks** (`<= 30 min` each). **Chunks 1–12** are complete and verified (`80/80` JVM unit tests passing across 20 suites; Chunks 1–6 live-verified on physical Android 16 hardware). **Chunks 13–19** remain, starting with the Resumable Zero-Data-Loss In-App Auto-Updater.
 
 | Domain | Architecture & Capabilities | Status |
 | :--- | :--- | :---: |
-| **Liquid Glass UI** | AMOLED Dark & Dynamic Material You theming backed by **Haze `2.2.0`** real-time refraction/blur (`hazeGlass` / `hazeBlur`) + floating Dynamic-Island `MiniPlayerBar` & animated waveform scrubber | ✅ Done *(Chunks 1 & 3)* |
+| **Liquid Glass UI** | AMOLED Dark & Dynamic Material You theming backed by **Haze `2.2.0`** real-time refraction/blur (`hazeGlass` / `hazeBlur`), Clean Liquid Glass Home Studio (greeting header, compact `YTM \| Spotify` pill, 2-column `Jump Back In` grid, glass mood pills), adaptive brand icon, `SetupPermissionsSheet` + OEM Battery Guard, floating `MiniPlayerBar` & animated waveform scrubber | ✅ Done *(Chunks 1, 3 & 12)* |
 | **Local Persistence** | **Room `2.8.5`** (`tracks`, `playlists`, ordered `playlist_track_cross_ref`, `eq_presets`, `search_history`, `play_history`) + **DataStore** settings & 6 built-in EQ/spatial profiles | ✅ Done *(Chunk 2)* |
 | **Media3 Playback & Caching** | `FreeWavePlaybackService` (`MediaSessionService` + `FreeWaveBitmapLoader` + `FreeWaveMediaNotificationProvider`), `FreeWaveDownloadService`, lazy `ResolvingDataSource` for `ytm://` URIs, isolated LRU stream cache vs. `NoOpCacheEvictor` offline downloads, `PlaybackController`, `SleepTimerController` (presets + Custom duration dialog) & Library local audio picker | ✅ Done *(Chunk 3)* |
 | **On-Device Audio DSP** | Custom **Mid-Side Stereo Widener + Binaural Crossfeed + 12-Band PCM Spectrum** `SpatialAudioProcessor`, **15-band EQ** (`25 Hz – 16 kHz`) + 3-band MBC + Limiter via `DynamicsProcessing`, `AutoEqParser`, Skip Silence, Crossfade, ReplayGain/LUFS, `SpatializerHelper` & interactive `AudioDspSheet` | ✅ Done *(Chunk 4)* |
@@ -56,7 +56,7 @@ Detailed technical specifications for every phase live in [docs/IMPLEMENTATION_P
 - [x] **Chunk 9:** Default Source Switcher (`YTM | Spotify`) & Silent Cached Audio Mapping *(64/64 JVM unit tests + `assembleDebug` passing)*
 - [x] **Chunk 10:** `<= 2s` Playback Latency, Pre-Warming & `UNPLAYABLE` Auto-Healing *(71/71 JVM unit tests + `assembleDebug` passing)*
 - [x] **Chunk 11:** Live Circular Download Rings, MB/Speed Counters, Floating Pill & Rich Notification Bar *(75/75 JVM unit tests + `assembleDebug` passing)*
-- [ ] **Chunk 12:** Clean Liquid Glass Home Studio, Permissions Onboarding, Battery/AVRCP Guard & Adaptive App Icon *(~25–30 min)*
+- [x] **Chunk 12:** Clean Liquid Glass Home Studio, Permissions Onboarding, Battery/AVRCP Guard & Adaptive App Icon *(80/80 JVM unit tests + `assembleDebug` passing)*
 - [ ] **Chunk 13:** Resumable Zero-Data-Loss In-App Auto-Updater & Consistent Release Signing *(~25–30 min)*
 - [ ] **Chunk 14:** App & GitHub Security Hardening + Live USB Verification #1 *(~20–25 min + ~25–35 min USB check)*
 - [ ] **Chunk 15:** Synced Offline Lyrics (`LRCLIB` + Room `.lrc` Cache & Auto-Scroll) *(~20–25 min)*

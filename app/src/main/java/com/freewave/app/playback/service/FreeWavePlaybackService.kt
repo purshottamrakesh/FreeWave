@@ -1,10 +1,16 @@
 package com.freewave.app.playback.service
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -111,6 +117,21 @@ class FreeWavePlaybackService : MediaSessionService() {
 
     @Volatile
     private var consecutiveErrorsOnIndex: Int = 0
+
+    private var noisyReceiverRegistered: Boolean = false
+    private val audioBecomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                mainScope.launch {
+                    val activePlayer = mediaSession?.player
+                    if (activePlayer != null && (activePlayer.isPlaying || activePlayer.playWhenReady)) {
+                        activePlayer.pause()
+                    }
+                    spatialAudioProcessor.resetSpectrumToSilent()
+                }
+            }
+        }
+    }
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -318,6 +339,20 @@ class FreeWavePlaybackService : MediaSessionService() {
         observePreferences(player, crossfadeController)
         observeSleepTimerNotificationUpdates()
         observeNetworkRecovery(player)
+        registerBecomingNoisyGuard()
+    }
+
+    private fun registerBecomingNoisyGuard() {
+        if (noisyReceiverRegistered) return
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                audioBecomingNoisyReceiver,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            noisyReceiverRegistered = true
+        }
     }
 
     private fun prewarmQueueFromPlayer(player: Player) {
@@ -393,6 +428,10 @@ class FreeWavePlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        if (noisyReceiverRegistered) {
+            runCatching { unregisterReceiver(audioBecomingNoisyReceiver) }
+            noisyReceiverRegistered = false
+        }
         crossfadeRampController?.stopAndReset()
         crossfadeRampController = null
         audioEffectsController.release()
@@ -526,6 +565,34 @@ class FreeWavePlaybackService : MediaSessionService() {
             return SettableFuture.create<SessionResult>().apply {
                 set(SessionResult(SessionResult.RESULT_SUCCESS))
             }
+        }
+
+        @OptIn(UnstableApi::class)
+        override fun onMediaButtonEvent(
+            session: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+            intent: Intent,
+        ): Boolean {
+            val event = IntentCompat.getParcelableExtra(
+                intent,
+                Intent.EXTRA_KEY_EVENT,
+                KeyEvent::class.java,
+            )
+            if (event != null && event.action == KeyEvent.ACTION_DOWN) {
+                val player = session.player
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_MEDIA_PLAY,
+                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                    KeyEvent.KEYCODE_HEADSETHOOK -> {
+                        if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) {
+                            player.prepare()
+                            player.play()
+                            return true
+                        }
+                    }
+                }
+            }
+            return super.onMediaButtonEvent(session, controllerInfo, intent)
         }
 
         @OptIn(UnstableApi::class)

@@ -50,6 +50,7 @@ data class UserPreferences(
     val offlineOnly: Boolean = false,
     val maxStreamCacheMb: Int = 1024,
     val prewarmWifiOnly: Boolean = false,
+    val permissionsOnboardingDismissed: Boolean = false,
 )
 
 @Singleton
@@ -69,6 +70,7 @@ class PreferencesRepository @Inject constructor(
         val OFFLINE_ONLY = booleanPreferencesKey("offline_only")
         val MAX_STREAM_CACHE_MB = intPreferencesKey("max_stream_cache_mb")
         val PREWARM_WIFI_ONLY = booleanPreferencesKey("prewarm_wifi_only")
+        val PERMISSIONS_ONBOARDING_DISMISSED = booleanPreferencesKey("permissions_onboarding_dismissed")
     }
 
     val preferences: Flow<UserPreferences> = dataStore.data
@@ -97,6 +99,7 @@ class PreferencesRepository @Inject constructor(
                 offlineOnly = prefs[Keys.OFFLINE_ONLY] ?: false,
                 maxStreamCacheMb = (prefs[Keys.MAX_STREAM_CACHE_MB] ?: 1024).coerceIn(128, 8192),
                 prewarmWifiOnly = prefs[Keys.PREWARM_WIFI_ONLY] ?: false,
+                permissionsOnboardingDismissed = prefs[Keys.PERMISSIONS_ONBOARDING_DISMISSED] ?: false,
             )
         }
 
@@ -145,5 +148,9 @@ class PreferencesRepository @Inject constructor(
 
     suspend fun setPrewarmWifiOnly(enabled: Boolean) {
         dataStore.edit { it[Keys.PREWARM_WIFI_ONLY] = enabled }
+    }
+
+    suspend fun setPermissionsOnboardingDismissed(dismissed: Boolean) {
+        dataStore.edit { it[Keys.PERMISSIONS_ONBOARDING_DISMISSED] = dismissed }
     }
 }

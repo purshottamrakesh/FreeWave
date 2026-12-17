@@ -175,6 +175,12 @@ class PlaybackViewModel @Inject constructor(
         }
     }
 
+    fun setPermissionsOnboardingDismissed(dismissed: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setPermissionsOnboardingDismissed(dismissed)
+        }
+    }
+
     fun importAutoEqUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             val fileName = resolveFileName(uri) ?: "AutoEQ Profile"

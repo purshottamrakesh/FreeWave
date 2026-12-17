@@ -68,6 +68,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -81,12 +82,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -115,6 +120,8 @@ import com.freewave.app.playback.cache.OfflineDownloadEntry
 import com.freewave.app.playback.cache.TrackDownloadState
 import com.freewave.app.playback.dsp.AudioDspUiState
 import com.freewave.app.playback.dsp.AudioSpectrumSnapshot
+import com.freewave.app.system.DevicePermissionsAndBatteryHelper
+import com.freewave.app.system.DeviceReadinessStatus
 import com.freewave.app.ui.accounts.AccountSyncUiState
 import com.freewave.app.ui.accounts.AccountSyncViewModel
 import com.freewave.app.ui.accounts.LibraryHubScreen
@@ -122,6 +129,8 @@ import com.freewave.app.ui.accounts.SpotifyImportSheetContent
 import com.freewave.app.ui.accounts.SpotifyImportUiState
 import com.freewave.app.ui.accounts.SpotifyLoginWebViewDialog
 import com.freewave.app.ui.accounts.YtmLoginWebViewDialog
+import com.freewave.app.ui.components.PermissionsAndBatterySettingsCard
+import com.freewave.app.ui.components.SetupPermissionsSheetContent
 import com.freewave.app.ui.downloads.FloatingDownloadPill
 import com.freewave.app.ui.downloads.TrackDownloadRingButton
 import com.freewave.app.ui.dsp.AudioDspSheetContent
@@ -191,6 +200,7 @@ fun FreeWaveShell(
     val ytmHomeState by ytmViewModel.homeState.collectAsStateWithLifecycle()
     val ytmSearchState by ytmViewModel.searchState.collectAsStateWithLifecycle()
     val recentSearches by ytmViewModel.recentSearches.collectAsStateWithLifecycle()
+    val recentlyPlayed by ytmViewModel.recentlyPlayed.collectAsStateWithLifecycle()
     val ytmDetailStates by ytmViewModel.detailStates.collectAsStateWithLifecycle()
     val downloadsById by ytmViewModel.downloadsById.collectAsStateWithLifecycle()
     val activeMusicSource by ytmViewModel.activeMusicSource.collectAsStateWithLifecycle()
@@ -259,6 +269,7 @@ fun FreeWaveShell(
         ytmHomeState = ytmHomeState,
         ytmSearchState = ytmSearchState,
         recentSearches = recentSearches,
+        recentlyPlayed = recentlyPlayed,
         ytmDetailStates = ytmDetailStates,
         activeMusicSource = activeMusicSource,
         fixAudioState = fixAudioState,
@@ -274,6 +285,7 @@ fun FreeWaveShell(
         onDismissFixAudio = ytmViewModel::dismissFixAudioSource,
         onRefreshHome = { ytmViewModel.loadHome(forceRefresh = true) },
         onLoadMoreHome = ytmViewModel::loadMoreHome,
+        onPlayRecentlyPlayed = ytmViewModel::playRecentlyPlayed,
         onSearchQueryChange = ytmViewModel::updateSearchQuery,
         onSubmitSearch = { override -> ytmViewModel.submitSearch(overrideQuery = override) },
         onSelectSearchFilter = ytmViewModel::selectSearchFilter,
@@ -336,6 +348,7 @@ fun FreeWaveShell(
         onSetStreamingQuality = viewModel::setStreamingQuality,
         onSetOfflineOnly = viewModel::setOfflineOnly,
         onSetPrewarmWifiOnly = viewModel::setPrewarmWifiOnly,
+        onDismissPermissionsOnboarding = { viewModel.setPermissionsOnboardingDismissed(true) },
         onSelectEqPreset = viewModel::selectEqPreset,
         onUpdateEqBand = viewModel::updateEqBand,
         onUpdatePreAmp = viewModel::updatePreAmp,
@@ -374,6 +387,7 @@ fun FreeWaveShellContent(
     ytmHomeState: YtmHomeUiState = YtmHomeUiState(),
     ytmSearchState: YtmSearchUiState = YtmSearchUiState(),
     recentSearches: List<SearchHistoryEntity> = emptyList(),
+    recentlyPlayed: List<TrackEntity> = emptyList(),
     ytmDetailStates: Map<String, YtmDetailUiState> = emptyMap(),
     activeMusicSource: DefaultMusicSource = DefaultMusicSource.YTM,
     fixAudioState: FixAudioSourceUiState = FixAudioSourceUiState(),
@@ -383,6 +397,7 @@ fun FreeWaveShellContent(
     onDismissFixAudio: () -> Unit = {},
     onRefreshHome: () -> Unit = {},
     onLoadMoreHome: () -> Unit = {},
+    onPlayRecentlyPlayed: (List<TrackEntity>, Int) -> Unit = { _, _ -> },
     onSearchQueryChange: (String) -> Unit = {},
     onSubmitSearch: (String?) -> Unit = {},
     onSelectSearchFilter: (YtmSearchFilter) -> Unit = {},
@@ -445,6 +460,7 @@ fun FreeWaveShellContent(
     onSetStreamingQuality: (StreamingQuality) -> Unit = {},
     onSetOfflineOnly: (Boolean) -> Unit = {},
     onSetPrewarmWifiOnly: (Boolean) -> Unit = {},
+    onDismissPermissionsOnboarding: () -> Unit = {},
     onSelectEqPreset: (String) -> Unit = {},
     onUpdateEqBand: (Int, Float) -> Unit = { _, _ -> },
     onUpdatePreAmp: (Float) -> Unit = {},
@@ -469,7 +485,86 @@ fun FreeWaveShellContent(
     var showYtmLoginDialog by remember { mutableStateOf(false) }
     var showSpotifySheet by remember { mutableStateOf(false) }
     var openDownloadsNonce by remember { mutableIntStateOf(0) }
+    var showPermissionsManualSheet by remember { mutableStateOf(false) }
     val artworkById = remember(localTracks) { localTracks.associate { it.id to it.artworkUrl } }
+
+    val context = LocalContext.current
+    val isInspection = LocalInspectionMode.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var readinessStatus by remember {
+        mutableStateOf(
+            if (isInspection) {
+                DeviceReadinessStatus(
+                    notificationsGranted = true,
+                    mediaAudioGranted = true,
+                    installUnknownAppsGranted = true,
+                    batteryUnrestricted = true,
+                    manufacturerDisplay = "Android",
+                    oemBatteryGuidance = "",
+                )
+            } else {
+                DevicePermissionsAndBatteryHelper.readinessStatus(context)
+            },
+        )
+    }
+
+    DisposableEffect(lifecycleOwner, isInspection) {
+        if (isInspection) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    readinessStatus = DevicePermissionsAndBatteryHelper.readinessStatus(context)
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+    }
+
+    val notificationsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) {
+        readinessStatus = DevicePermissionsAndBatteryHelper.readinessStatus(context)
+    }
+    val mediaAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) {
+        readinessStatus = DevicePermissionsAndBatteryHelper.readinessStatus(context)
+    }
+
+    val requestNotificationsPermission: () -> Unit = {
+        if (DevicePermissionsAndBatteryHelper.isNotificationsPermissionRequired()) {
+            notificationsPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+    val requestMediaAudioPermission: () -> Unit = {
+        mediaAudioPermissionLauncher.launch(DevicePermissionsAndBatteryHelper.audioReadPermissionForSdk())
+    }
+    val openUnknownAppSources: () -> Unit = {
+        runCatching {
+            context.startActivity(DevicePermissionsAndBatteryHelper.createUnknownAppSourcesIntent(context))
+        }
+    }
+    val requestBatteryUnrestricted: () -> Unit = {
+        runCatching {
+            context.startActivity(DevicePermissionsAndBatteryHelper.createBatteryUnrestrictedIntent(context))
+        }
+    }
+    val grantRemainingPermissions: () -> Unit = {
+        when {
+            !readinessStatus.notificationsGranted -> requestNotificationsPermission()
+            !readinessStatus.mediaAudioGranted -> requestMediaAudioPermission()
+            !readinessStatus.installUnknownAppsGranted -> openUnknownAppSources()
+            !readinessStatus.batteryUnrestricted -> requestBatteryUnrestricted()
+        }
+    }
+
+    val shouldShowAutoPermissionsOnboarding = !isInspection &&
+        DevicePermissionsAndBatteryHelper.shouldShowPermissionsOnboarding(
+            dismissed = dspState.preferences.permissionsOnboardingDismissed,
+            status = readinessStatus,
+        )
 
     val navigateToDownloads: () -> Unit = {
         openDownloadsNonce++
@@ -555,9 +650,16 @@ fun FreeWaveShellContent(
                         uiState = ytmHomeState,
                         playbackState = playbackState,
                         downloadsById = downloadsById,
+                        recentlyPlayed = recentlyPlayed,
                         activeSource = activeMusicSource,
                         spotifyConnected = accountSession.spotifyConnected,
+                        onOpenPermissionsClick = if (!readinessStatus.allEssentialGranted) {
+                            { showPermissionsManualSheet = true }
+                        } else {
+                            null
+                        },
                         onSelectSource = onSelectMusicSource,
+                        onPlayRecentlyPlayed = onPlayRecentlyPlayed,
                         hazeState = hazeState,
                         contentPadding = innerPadding,
                         onRefresh = onRefreshHome,
@@ -680,6 +782,8 @@ fun FreeWaveShellContent(
                     SettingsCacheScreen(
                         cacheStats = cacheStats,
                         dspState = dspState,
+                        readinessStatus = readinessStatus,
+                        hazeState = hazeState,
                         activeSource = activeMusicSource,
                         spotifyConnected = accountSession.spotifyConnected,
                         onSelectSource = onSelectMusicSource,
@@ -689,6 +793,10 @@ fun FreeWaveShellContent(
                         onSetStreamingQuality = onSetStreamingQuality,
                         onSetOfflineOnly = onSetOfflineOnly,
                         onSetPrewarmWifiOnly = onSetPrewarmWifiOnly,
+                        onRequestNotifications = requestNotificationsPermission,
+                        onRequestMediaAudio = requestMediaAudioPermission,
+                        onOpenInstallUnknownApps = openUnknownAppSources,
+                        onRequestBatteryUnrestricted = requestBatteryUnrestricted,
                         onOpenAudioDsp = { showEqSheet = true },
                     )
                 }
@@ -734,6 +842,30 @@ fun FreeWaveShellContent(
                 onCancelSleepTimer = onCancelSleepTimer,
                 onFixAudioSource = onOpenFixAudioSource,
                 onOpenAudioDsp = { showEqSheet = true },
+            )
+        }
+    }
+
+    if (showPermissionsManualSheet || shouldShowAutoPermissionsOnboarding) {
+        ModalBottomSheet(
+            onDismissRequest = {
+                showPermissionsManualSheet = false
+                onDismissPermissionsOnboarding()
+            },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            SetupPermissionsSheetContent(
+                status = readinessStatus,
+                onRequestNotifications = requestNotificationsPermission,
+                onRequestMediaAudio = requestMediaAudioPermission,
+                onOpenInstallUnknownApps = openUnknownAppSources,
+                onRequestBatteryUnrestricted = requestBatteryUnrestricted,
+                onGrantAllRemaining = grantRemainingPermissions,
+                onDismiss = {
+                    showPermissionsManualSheet = false
+                    onDismissPermissionsOnboarding()
+                },
             )
         }
     }
@@ -999,6 +1131,8 @@ private fun MiniPlayerBar(
 private fun SettingsCacheScreen(
     cacheStats: CacheStats,
     dspState: AudioDspUiState,
+    readinessStatus: DeviceReadinessStatus,
+    hazeState: HazeState?,
     activeSource: DefaultMusicSource = DefaultMusicSource.YTM,
     spotifyConnected: Boolean = false,
     onSelectSource: (DefaultMusicSource) -> Unit = {},
@@ -1008,6 +1142,10 @@ private fun SettingsCacheScreen(
     onSetStreamingQuality: (StreamingQuality) -> Unit,
     onSetOfflineOnly: (Boolean) -> Unit,
     onSetPrewarmWifiOnly: (Boolean) -> Unit = {},
+    onRequestNotifications: () -> Unit = {},
+    onRequestMediaAudio: () -> Unit = {},
+    onOpenInstallUnknownApps: () -> Unit = {},
+    onRequestBatteryUnrestricted: () -> Unit = {},
     onOpenAudioDsp: () -> Unit,
 ) {
     LaunchedEffect(Unit) {
@@ -1144,6 +1282,15 @@ private fun SettingsCacheScreen(
             Spacer(modifier = Modifier.width(8.dp))
             Text("Open 15-Band EQ & Spatializer")
         }
+        Spacer(modifier = Modifier.height(6.dp))
+        PermissionsAndBatterySettingsCard(
+            status = readinessStatus,
+            hazeState = hazeState,
+            onRequestNotifications = onRequestNotifications,
+            onRequestMediaAudio = onRequestMediaAudio,
+            onOpenInstallUnknownApps = onOpenInstallUnknownApps,
+            onRequestBatteryUnrestricted = onRequestBatteryUnrestricted,
+        )
     }
 }
 

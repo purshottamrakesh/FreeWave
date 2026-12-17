@@ -117,6 +117,10 @@ class YtmBrowseViewModel @Inject constructor(
         .observeRecentSearches(15)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val recentlyPlayed: StateFlow<List<TrackEntity>> = libraryRepository
+        .observeRecentlyPlayed(limit = 8)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     init {
         loadHome(forceRefresh = false)
         viewModelScope.launch {
@@ -490,6 +494,11 @@ class YtmBrowseViewModel @Inject constructor(
 
     fun playLocalTrack(track: TrackEntity) {
         playbackController.playTrack(track.toPlaybackTrack())
+    }
+
+    fun playRecentlyPlayed(tracks: List<TrackEntity>, startIndex: Int) {
+        if (tracks.isEmpty()) return
+        playbackController.playTracks(tracks.map { it.toPlaybackTrack() }, startIndex = startIndex)
     }
 
     fun downloadTrack(track: YtmTrackItem) {
