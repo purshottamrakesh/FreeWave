@@ -60,9 +60,12 @@ import com.freewave.app.data.local.entity.SpotifyArtistEntity
 import com.freewave.app.data.local.entity.TrackEntity
 import com.freewave.app.data.preferences.AccountSessionState
 import com.freewave.app.playback.PlaybackUiState
+import com.freewave.app.playback.cache.DownloadFormatting
 import com.freewave.app.playback.cache.OfflineDownloadEntry
 import com.freewave.app.playback.cache.TrackDownloadState
 import com.freewave.app.playback.toPlaybackTrack
+import com.freewave.app.ui.downloads.TrackDownloadRingButton
+import com.freewave.app.ui.downloads.aggregateDownloadTelemetry
 import com.freewave.app.ui.playback.TrackArtworkBadge
 import com.freewave.app.ui.playback.formatPlaybackDuration
 import com.freewave.app.ui.theme.liquidGlass
@@ -110,8 +113,16 @@ fun LibraryHubScreen(
     onOpenSpotifyImport: () -> Unit,
     onOpenBrowse: (browseId: String, params: String?) -> Unit = { _, _ -> },
     onDismissSyncBanner: () -> Unit,
+    openDownloadsTrigger: Int = 0,
+    onCancelAllDownloads: () -> Unit = {},
+    onRetryAllFailedDownloads: () -> Unit = {},
 ) {
     var activeTab by rememberSaveable { mutableStateOf(LibraryTab.PLAYLISTS) }
+    androidx.compose.runtime.LaunchedEffect(openDownloadsTrigger) {
+        if (openDownloadsTrigger > 0) {
+            activeTab = LibraryTab.DOWNLOADS
+        }
+    }
     val selectedPlaylist = playlists.firstOrNull { it.id == selectedPlaylistId }
     val downloadsList = downloadsById.values.sortedWith(
         compareBy<OfflineDownloadEntry> {
@@ -475,12 +486,36 @@ fun LibraryHubScreen(
                         val completedEntities = downloadsList
                             .filter { it.state == TrackDownloadState.COMPLETED }
                             .mapNotNull { it.trackEntity }
-                        if (completedEntities.isNotEmpty()) {
+                        val liveAggregate = aggregateDownloadTelemetry(downloadsList)
+                        if (liveAggregate != null) {
+                            Text(
+                                text = "${liveAggregate.headlineTitle} • ${liveAggregate.detailSummary}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (completedEntities.isNotEmpty() || liveAggregate != null) {
                             Spacer(modifier = Modifier.height(4.dp))
-                            Button(onClick = { onPlayPlaylistTracks(completedEntities, 0) }) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Play All Offline (${completedEntities.size})")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (completedEntities.isNotEmpty()) {
+                                    Button(onClick = { onPlayPlaylistTracks(completedEntities, 0) }) {
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Play All Offline (${completedEntities.size})")
+                                    }
+                                }
+                                if (liveAggregate?.failedCount ?: 0 > 0) {
+                                    OutlinedButton(onClick = onRetryAllFailedDownloads) {
+                                        Text("Retry Failed (${liveAggregate?.failedCount ?: 0})")
+                                    }
+                                }
+                                if ((liveAggregate?.activeCount ?: 0) + (liveAggregate?.queuedCount ?: 0) > 0) {
+                                    OutlinedButton(onClick = onCancelAllDownloads) {
+                                        Text("Cancel Active")
+                                    }
+                                }
                             }
                         }
                     }
@@ -532,31 +567,44 @@ fun LibraryHubScreen(
                                     )
                                     val statusLabel = when (item.state) {
                                         TrackDownloadState.COMPLETED -> {
-                                            val mb = String.format(Locale.US, "%.1f MB", item.bytesDownloaded / (1024.0 * 1024.0))
+                                            val mb = DownloadFormatting.formatSizeMb(item.bytesDownloaded)
                                             val exported = if (!item.exportedStorageUri.isNullOrBlank()) " • In Music/FreeWave" else ""
                                             "${item.artist} • $mb$exported"
                                         }
-                                        TrackDownloadState.DOWNLOADING -> "${item.artist} • Downloading ${item.percent.toInt()}%"
-                                        TrackDownloadState.QUEUED -> "${item.artist} • Waiting for network / queued"
-                                        TrackDownloadState.FAILED -> "${item.artist} • Tap retry to resume"
+                                        TrackDownloadState.DOWNLOADING ->
+                                            "${item.percent.toInt()}% • " + DownloadFormatting.formatProgressSummary(
+                                                bytesDownloaded = item.bytesDownloaded,
+                                                contentLength = item.contentLength,
+                                                speedBytesPerSec = item.speedBytesPerSec,
+                                            )
+                                        TrackDownloadState.QUEUED ->
+                                            DownloadFormatting.formatProgressSummary(
+                                                bytesDownloaded = item.bytesDownloaded,
+                                                contentLength = item.contentLength,
+                                                speedBytesPerSec = 0L,
+                                                isWaitingForNetwork = item.isWaitingForNetwork || item.bytesDownloaded == 0L,
+                                            )
+                                        TrackDownloadState.FAILED -> "${item.artist} • Failed — tap ring to retry"
                                         TrackDownloadState.NOT_DOWNLOADED -> item.artist
                                     }
                                     Text(
                                         text = statusLabel,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                        color = if (item.state == TrackDownloadState.DOWNLOADING) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                                        },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                if (item.state == TrackDownloadState.FAILED) {
-                                    IconButton(onClick = { onRetryDownload(item.contentId) }) {
-                                        Icon(Icons.Rounded.Refresh, contentDescription = "Retry Download")
-                                    }
-                                }
-                                IconButton(onClick = { onRemoveDownload(item.contentId) }) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Remove Download")
-                                }
+                                TrackDownloadRingButton(
+                                    entry = item,
+                                    onDownload = { item.trackEntity?.let(onDownloadTrack) },
+                                    onRemoveOrCancel = { onRemoveDownload(item.contentId) },
+                                    onRetry = { onRetryDownload(item.contentId) },
+                                )
                             }
                             if (item.state == TrackDownloadState.DOWNLOADING || item.state == TrackDownloadState.QUEUED) {
                                 LinearProgressIndicator(
@@ -808,36 +856,36 @@ private fun PlaylistTrackEntityRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val telemetry = if (downloadEntry != null &&
+                (downloadEntry.state == TrackDownloadState.DOWNLOADING || downloadEntry.state == TrackDownloadState.QUEUED)
+            ) {
+                " • " + DownloadFormatting.formatProgressSummary(
+                    bytesDownloaded = downloadEntry.bytesDownloaded,
+                    contentLength = downloadEntry.contentLength,
+                    speedBytesPerSec = downloadEntry.speedBytesPerSec,
+                    isWaitingForNetwork = downloadEntry.isWaitingForNetwork,
+                )
+            } else {
+                ""
+            }
             val dur = if (track.durationMs > 0L) " • ${formatPlaybackDuration(track.durationMs)}" else ""
             Text(
-                text = "${track.artist}$dur",
+                text = "${track.artist}$dur$telemetry",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+                color = if (telemetry.isNotEmpty()) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f)
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        when (downloadEntry?.state) {
-            TrackDownloadState.COMPLETED -> IconButton(onClick = onRemoveDownload) {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = "Saved Offline",
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-            }
-            TrackDownloadState.DOWNLOADING, TrackDownloadState.QUEUED -> Box(
-                modifier = Modifier.size(40.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                )
-            }
-            else -> IconButton(onClick = onDownload) {
-                Icon(Icons.Rounded.Download, contentDescription = "Download Offline")
-            }
-        }
+        TrackDownloadRingButton(
+            entry = downloadEntry,
+            onDownload = onDownload,
+            onRemoveOrCancel = onRemoveDownload,
+        )
         IconButton(onClick = onPlayNext) {
             Icon(Icons.Rounded.PlayArrow, contentDescription = "Play Next")
         }

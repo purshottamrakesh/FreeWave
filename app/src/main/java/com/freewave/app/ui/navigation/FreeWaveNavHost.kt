@@ -30,9 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Home
@@ -72,6 +70,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -111,6 +110,7 @@ import com.freewave.app.data.remote.ytm.YtmTrackItem
 import com.freewave.app.playback.PlaybackTrack
 import com.freewave.app.playback.PlaybackUiState
 import com.freewave.app.playback.RepeatMode
+import com.freewave.app.playback.cache.DownloadFormatting
 import com.freewave.app.playback.cache.OfflineDownloadEntry
 import com.freewave.app.playback.cache.TrackDownloadState
 import com.freewave.app.playback.dsp.AudioDspUiState
@@ -122,6 +122,8 @@ import com.freewave.app.ui.accounts.SpotifyImportSheetContent
 import com.freewave.app.ui.accounts.SpotifyImportUiState
 import com.freewave.app.ui.accounts.SpotifyLoginWebViewDialog
 import com.freewave.app.ui.accounts.YtmLoginWebViewDialog
+import com.freewave.app.ui.downloads.FloatingDownloadPill
+import com.freewave.app.ui.downloads.TrackDownloadRingButton
 import com.freewave.app.ui.dsp.AudioDspSheetContent
 import com.freewave.app.ui.playback.AnimatedSegmentedProgressStrip
 import com.freewave.app.ui.playback.AnimatedWaveformScrubber
@@ -175,6 +177,7 @@ private fun ytmDetailRoute(browseId: String, params: String? = null): String {
 
 @Composable
 fun FreeWaveShell(
+    openDownloadsSignal: Int = 0,
     viewModel: PlaybackViewModel = hiltViewModel(),
     ytmViewModel: YtmBrowseViewModel = hiltViewModel(),
     accountViewModel: AccountSyncViewModel = hiltViewModel(),
@@ -238,6 +241,7 @@ fun FreeWaveShell(
     }
 
     FreeWaveShellContent(
+        openDownloadsSignal = openDownloadsSignal,
         playbackState = playbackState,
         dspState = dspState,
         spectrum = spectrum,
@@ -286,6 +290,8 @@ fun FreeWaveShell(
         onDownloadCurrentTrack = ytmViewModel::downloadPlaybackTrack,
         onRemoveDownload = ytmViewModel::removeDownload,
         onRetryDownload = ytmViewModel::retryDownload,
+        onCancelAllDownloads = ytmViewModel::cancelAllActiveDownloads,
+        onRetryAllFailedDownloads = ytmViewModel::retryAllFailedDownloads,
         onPlayLocalTrack = ytmViewModel::playLocalTrack,
         onSelectPlaylist = accountViewModel::selectPlaylist,
         onDeletePlaylist = accountViewModel::deletePlaylist,
@@ -350,6 +356,7 @@ fun FreeWaveShell(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FreeWaveShellContent(
+    openDownloadsSignal: Int = 0,
     playbackState: PlaybackUiState,
     dspState: AudioDspUiState = AudioDspUiState(),
     spectrum: AudioSpectrumSnapshot = AudioSpectrumSnapshot.SILENT,
@@ -392,6 +399,8 @@ fun FreeWaveShellContent(
     onDownloadCurrentTrack: (PlaybackTrack) -> Unit = {},
     onRemoveDownload: (String) -> Unit = {},
     onRetryDownload: (String) -> Unit = {},
+    onCancelAllDownloads: () -> Unit = {},
+    onRetryAllFailedDownloads: () -> Unit = {},
     onPlayLocalTrack: (TrackEntity) -> Unit = {},
     onSelectPlaylist: (String?) -> Unit = {},
     onDeletePlaylist: (String) -> Unit = {},
@@ -459,7 +468,25 @@ fun FreeWaveShellContent(
     var showEqSheet by remember { mutableStateOf(false) }
     var showYtmLoginDialog by remember { mutableStateOf(false) }
     var showSpotifySheet by remember { mutableStateOf(false) }
+    var openDownloadsNonce by remember { mutableIntStateOf(0) }
     val artworkById = remember(localTracks) { localTracks.associate { it.id to it.artworkUrl } }
+
+    val navigateToDownloads: () -> Unit = {
+        openDownloadsNonce++
+        navController.navigate(TopRoute.Library.route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    LaunchedEffect(openDownloadsSignal) {
+        if (openDownloadsSignal > 0) {
+            navigateToDownloads()
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -644,6 +671,9 @@ fun FreeWaveShellContent(
                         onOpenSpotifyImport = { showSpotifySheet = true },
                         onOpenBrowse = openBrowseDetail,
                         onDismissSyncBanner = onDismissSyncBanner,
+                        openDownloadsTrigger = openDownloadsNonce,
+                        onCancelAllDownloads = onCancelAllDownloads,
+                        onRetryAllFailedDownloads = onRetryAllFailedDownloads,
                     )
                 }
                 composable(TopRoute.Settings.route) {
@@ -663,6 +693,16 @@ fun FreeWaveShellContent(
                     )
                 }
             }
+
+            FloatingDownloadPill(
+                downloadsById = downloadsById,
+                hazeState = hazeState,
+                bottomClearance = innerPadding.calculateBottomPadding(),
+                topClearance = innerPadding.calculateTopPadding(),
+                onOpenDownloadsTab = navigateToDownloads,
+                onCancelAllActive = onCancelAllDownloads,
+                onRetryAllFailed = onRetryAllFailedDownloads,
+            )
         }
     }
 
@@ -688,6 +728,7 @@ fun FreeWaveShellContent(
                 onRemoveFromQueue = onRemoveFromQueue,
                 onDownloadCurrentTrack = onDownloadCurrentTrack,
                 onRemoveDownload = onRemoveDownload,
+                onRetryDownload = onRetryDownload,
                 onStartSleepTimer = onStartSleepTimer,
                 onStartCustomSleepTimer = onStartCustomSleepTimer,
                 onCancelSleepTimer = onCancelSleepTimer,
@@ -1123,6 +1164,7 @@ private fun NowPlayingSheetContent(
     onRemoveFromQueue: (Int) -> Unit,
     onDownloadCurrentTrack: (PlaybackTrack) -> Unit = {},
     onRemoveDownload: (String) -> Unit = {},
+    onRetryDownload: (String) -> Unit = {},
     onStartSleepTimer: (Int) -> Unit,
     onStartCustomSleepTimer: (Long) -> Unit,
     onCancelSleepTimer: () -> Unit,
@@ -1188,28 +1230,33 @@ private fun NowPlayingSheetContent(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val currentDl = track?.takeIf { !it.isLocal }?.let { downloadsById[it.cacheKey] }
+                if (currentDl != null &&
+                    (currentDl.state == TrackDownloadState.DOWNLOADING ||
+                        currentDl.state == TrackDownloadState.QUEUED)
+                ) {
+                    Text(
+                        text = DownloadFormatting.formatProgressSummary(
+                            bytesDownloaded = currentDl.bytesDownloaded,
+                            contentLength = currentDl.contentLength,
+                            speedBytesPerSec = currentDl.speedBytesPerSec,
+                            isWaitingForNetwork = currentDl.isWaitingForNetwork,
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             if (track != null && !track.isLocal) {
                 val dl = downloadsById[track.cacheKey]
-                when (dl?.state) {
-                    TrackDownloadState.COMPLETED -> IconButton(onClick = { onRemoveDownload(track.cacheKey) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Saved Offline",
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    TrackDownloadState.DOWNLOADING, TrackDownloadState.QUEUED -> CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    else -> IconButton(onClick = { onDownloadCurrentTrack(track) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Download,
-                            contentDescription = "Download Offline",
-                        )
-                    }
-                }
+                TrackDownloadRingButton(
+                    entry = dl,
+                    onDownload = { onDownloadCurrentTrack(track) },
+                    onRemoveOrCancel = { onRemoveDownload(track.cacheKey) },
+                    onRetry = { onRetryDownload(track.cacheKey) },
+                )
                 if (track.spotifyId != null || track.id.startsWith("spotify:")) {
                     IconButton(onClick = { onFixAudioSource(track) }) {
                         Icon(

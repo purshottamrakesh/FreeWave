@@ -512,6 +512,14 @@ class YtmBrowseViewModel @Inject constructor(
         offlineDownloadRepository.downloadPlaybackTrack(track)
     }
 
+    fun cancelAllActiveDownloads() {
+        offlineDownloadRepository.cancelAllActiveDownloads()
+    }
+
+    fun retryAllFailedDownloads() {
+        offlineDownloadRepository.retryAllFailedDownloads()
+    }
+
     companion object {
         fun detailKey(browseId: String, params: String?): String =
             if (params.isNullOrBlank()) browseId else "$browseId|$params"

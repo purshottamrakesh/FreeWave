@@ -81,6 +81,8 @@ data class OfflineDownloadEntry(
     val percent: Float = 0f,
     val bytesDownloaded: Long = 0L,
     val contentLength: Long = C.LENGTH_UNSET.toLong(),
+    val speedBytesPerSec: Long = 0L,
+    val isWaitingForNetwork: Boolean = false,
     val exportedStorageUri: String? = null,
     val trackEntity: TrackEntity? = null,
 )
@@ -102,6 +104,7 @@ class OfflineDownloadRepository @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val exportMutex = Mutex()
     private val exportingIds = HashSet<String>()
+    private val speedTracker = DownloadSpeedTracker()
 
     private val _downloadsById = MutableStateFlow<Map<String, OfflineDownloadEntry>>(emptyMap())
     val downloadsById: StateFlow<Map<String, OfflineDownloadEntry>> = _downloadsById.asStateFlow()
@@ -187,6 +190,17 @@ class OfflineDownloadRepository @Inject constructor(
         }
     }
 
+    fun retryAllFailedDownloads() {
+        retryFailedDownloads()
+    }
+
+    fun cancelAllActiveDownloads() {
+        val activeIds = _downloadsById.value.values
+            .filter { it.state == TrackDownloadState.DOWNLOADING || it.state == TrackDownloadState.QUEUED }
+            .map { it.contentId }
+        activeIds.forEach { removeDownload(it) }
+    }
+
     private fun attachListener() {
         downloadManager.addListener(
             object : DownloadManager.Listener {
@@ -248,7 +262,7 @@ class OfflineDownloadRepository @Inject constructor(
                 }
                 if (active) {
                     refreshSnapshot()
-                    delay(450L)
+                    delay(350L)
                 } else {
                     delay(2_000L)
                 }
@@ -258,38 +272,56 @@ class OfflineDownloadRepository @Inject constructor(
 
     private fun refreshSnapshot() {
         scope.launch {
-            val entries = linkedMapOf<String, OfflineDownloadEntry>()
+            val nowMs = System.currentTimeMillis()
+            val networkUp = networkResilienceMonitor.isNetworkAvailable.value
+            val liveDownloads = downloadManager.currentDownloads.associateBy { it.request.id }
+            val mergedById = linkedMapOf<String, Download>()
+            liveDownloads.forEach { (id, dl) -> mergedById[id] = dl }
             val cursor = runCatching { downloadManager.downloadIndex.getDownloads() }.getOrNull()
             cursor?.use { c ->
                 while (c.moveToNext()) {
                     val download = c.download
-                    val id = download.request.id
-                    val track = libraryRepository.getTrackById(id)
-                    val mappedState = when (download.state) {
-                        Download.STATE_COMPLETED -> TrackDownloadState.COMPLETED
-                        Download.STATE_DOWNLOADING, Download.STATE_RESTARTING -> TrackDownloadState.DOWNLOADING
-                        Download.STATE_QUEUED, Download.STATE_STOPPED -> TrackDownloadState.QUEUED
-                        Download.STATE_FAILED -> TrackDownloadState.FAILED
-                        else -> TrackDownloadState.NOT_DOWNLOADED
-                    }
-                    val pct = download.percentDownloaded.takeIf { it >= 0f }?.coerceIn(0f, 100f) ?: 0f
-                    entries[id] = OfflineDownloadEntry(
-                        contentId = id,
-                        title = track?.title ?: id.removePrefix("ytm:"),
-                        artist = track?.artist ?: "YouTube Music",
-                        album = track?.album,
-                        artworkUrl = track?.artworkUrl,
-                        durationMs = track?.durationMs ?: 0L,
-                        state = mappedState,
-                        percent = if (mappedState == TrackDownloadState.COMPLETED) 100f else pct,
-                        bytesDownloaded = download.bytesDownloaded,
-                        contentLength = download.contentLength,
-                        exportedStorageUri = track?.localUri,
-                        trackEntity = track,
-                    )
-                    if (mappedState == TrackDownloadState.COMPLETED && track?.localUri.isNullOrBlank()) {
-                        scope.launch { exportCompletedDownloadToPhoneStorage(download) }
-                    }
+                    mergedById.putIfAbsent(download.request.id, download)
+                }
+            }
+
+            val entries = linkedMapOf<String, OfflineDownloadEntry>()
+            for ((id, download) in mergedById) {
+                val track = libraryRepository.getTrackById(id)
+                val mappedState = when (download.state) {
+                    Download.STATE_COMPLETED -> TrackDownloadState.COMPLETED
+                    Download.STATE_DOWNLOADING, Download.STATE_RESTARTING -> TrackDownloadState.DOWNLOADING
+                    Download.STATE_QUEUED, Download.STATE_STOPPED -> TrackDownloadState.QUEUED
+                    Download.STATE_FAILED -> TrackDownloadState.FAILED
+                    else -> TrackDownloadState.NOT_DOWNLOADED
+                }
+                val isWaiting = (mappedState == TrackDownloadState.QUEUED && !networkUp) ||
+                    (mappedState == TrackDownloadState.QUEUED && download.stopReason != 0)
+                val speedBps = speedTracker.recordSample(
+                    contentId = id,
+                    state = mappedState,
+                    bytesDownloaded = download.bytesDownloaded,
+                    nowMs = nowMs,
+                )
+                val pct = download.percentDownloaded.takeIf { it >= 0f }?.coerceIn(0f, 100f) ?: 0f
+                entries[id] = OfflineDownloadEntry(
+                    contentId = id,
+                    title = track?.title ?: id.removePrefix("ytm:").removePrefix("spotify:"),
+                    artist = track?.artist ?: "FreeWave",
+                    album = track?.album,
+                    artworkUrl = track?.artworkUrl,
+                    durationMs = track?.durationMs ?: 0L,
+                    state = mappedState,
+                    percent = if (mappedState == TrackDownloadState.COMPLETED) 100f else pct,
+                    bytesDownloaded = download.bytesDownloaded,
+                    contentLength = download.contentLength,
+                    speedBytesPerSec = speedBps,
+                    isWaitingForNetwork = isWaiting,
+                    exportedStorageUri = track?.localUri,
+                    trackEntity = track,
+                )
+                if (mappedState == TrackDownloadState.COMPLETED && track?.localUri.isNullOrBlank()) {
+                    scope.launch { exportCompletedDownloadToPhoneStorage(download) }
                 }
             }
             _downloadsById.value = entries
