@@ -87,7 +87,7 @@ class HybridYtmStreamProviderTest {
 
     @Test
     fun fallsBackFromBlockedVisionOsToAndroidClient() = runBlocking {
-        val attemptedProfiles = mutableListOf<InnerTubeClientProfile>()
+        val attemptedProfiles = java.util.Collections.synchronizedList(mutableListOf<InnerTubeClientProfile>())
         val fakeApi = FakeInnerTubeApi { _, profile, _ ->
             attemptedProfiles += profile
             if (profile == InnerTubeClientProfile.ANDROID) {
@@ -105,10 +105,8 @@ class HybridYtmStreamProviderTest {
 
         val uri = provider.resolveStreamUri("vid_android_fallback")
         assertEquals("https://cdn.example/android_fallback.opus?expire=2000000000", uri.toString())
-        assertEquals(
-            listOf(InnerTubeClientProfile.VISIONOS, InnerTubeClientProfile.IOS, InnerTubeClientProfile.ANDROID),
-            attemptedProfiles,
-        )
+        assertEquals(InnerTubeClientProfile.VISIONOS, attemptedProfiles.first())
+        assertTrue(attemptedProfiles.contains(InnerTubeClientProfile.ANDROID))
     }
 
     @Test

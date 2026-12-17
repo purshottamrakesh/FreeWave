@@ -1,6 +1,7 @@
 package com.freewave.app.playback
 
 import android.net.Uri
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -104,11 +105,16 @@ private fun buildSpotifyPlaybackUri(
 
 @OptIn(UnstableApi::class)
 fun PlaybackTrack.toMediaItem(): MediaItem {
+    val extras = Bundle().apply {
+        putLong(EXTRA_DURATION_MS, durationMs)
+        spotifyId?.let { putString(EXTRA_SPOTIFY_ID, it) }
+    }
     val metadata = MediaMetadata.Builder()
         .setTitle(title)
         .setArtist(artist)
         .setAlbumTitle(album)
         .setArtworkUri(artworkUri?.let(Uri::parse))
+        .setExtras(extras)
         .setIsBrowsable(false)
         .setIsPlayable(true)
         .build()
@@ -130,7 +136,18 @@ fun MediaItem.toPlaybackTrack(): PlaybackTrack {
     val isLocalScheme = uriStr.startsWith("content:") ||
         uriStr.startsWith("file:") ||
         uriStr.startsWith("android.resource:")
-    val ytmId = if (uriStr.startsWith("ytm://")) uriStr.removePrefix("ytm://") else null
+    val ytmId = if (uriStr.startsWith("ytm://")) {
+        uriStr.removePrefix("ytm://").substringBefore('?').takeIf { it.isNotBlank() }
+    } else {
+        null
+    }
+    val parsedUri = if (uriStr.startsWith("spotify://")) runCatching { Uri.parse(uriStr) }.getOrNull() else null
+    val resolvedSpotifyId = meta.extras?.getString(EXTRA_SPOTIFY_ID)
+        ?: parsedUri?.host?.takeIf { it.isNotBlank() }
+        ?: if (mediaId.startsWith("spotify:")) mediaId.removePrefix("spotify:") else null
+    val resolvedDurationMs = meta.extras?.getLong(EXTRA_DURATION_MS, 0L)?.takeIf { it > 0L }
+        ?: parsedUri?.getQueryParameter("durationMs")?.toLongOrNull()
+        ?: 0L
     return PlaybackTrack(
         id = mediaId,
         title = meta.title?.toString().orEmpty().ifBlank { "Unknown Title" },
@@ -138,8 +155,12 @@ fun MediaItem.toPlaybackTrack(): PlaybackTrack {
         album = meta.albumTitle?.toString(),
         uri = uriStr,
         artworkUri = meta.artworkUri?.toString(),
-        durationMs = 0L,
+        durationMs = resolvedDurationMs,
         ytmVideoId = ytmId,
+        spotifyId = resolvedSpotifyId,
         isLocal = isLocalScheme,
     )
 }
+
+private const val EXTRA_DURATION_MS = "com.freewave.extra.DURATION_MS"
+private const val EXTRA_SPOTIFY_ID = "com.freewave.extra.SPOTIFY_ID"

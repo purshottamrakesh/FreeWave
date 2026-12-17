@@ -19,7 +19,8 @@ import java.io.IOException
 /**
  * Routes local URIs (`content://`, `file://`, `android.resource://`) straight to [DefaultDataSource]
  * without duplicating local files into cache, while network/YTM URIs check [CacheHolder.downloadCache]
- * first (read-only), then [CacheHolder.streamCache] (read/write LRU), backed by [ResolvingDataSource].
+ * first (read-only), then [CacheHolder.streamCache] (read/write LRU), backed by [ResolvingDataSource]
+ * with hot mid-stream HTTP 403/socket failover via [ChunkedRangeDataSource].
  */
 @OptIn(UnstableApi::class)
 class PlaybackDataSourceFactory(
@@ -29,22 +30,46 @@ class PlaybackDataSourceFactory(
     ytmStreamProvider: YtmStreamProvider,
     private val isOfflineOnly: () -> Boolean,
     spotifyAudioBridge: SpotifyAudioBridge? = null,
+    onInvalidateSockets: (() -> Unit)? = { okHttpClient.connectionPool.evictAll() },
 ) : DataSource.Factory {
 
     private val localDataSourceFactory = DefaultDataSource.Factory(context)
+    private val okHttpDataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
 
-    private val chunkedHttpFactory: DataSource.Factory = ChunkedRangeDataSource.Factory(
-        upstreamFactory = OkHttpDataSource.Factory(okHttpClient),
+    private val playbackResolver = StreamUriResolver(
+        ytmStreamProvider = ytmStreamProvider,
+        isOfflineOnly = isOfflineOnly,
+        forceHighQuality = false,
+        spotifyAudioBridge = spotifyAudioBridge,
+        onInvalidateSockets = onInvalidateSockets,
+    )
+
+    private val downloadResolver = StreamUriResolver(
+        ytmStreamProvider = ytmStreamProvider,
+        isOfflineOnly = isOfflineOnly,
+        forceHighQuality = true,
+        spotifyAudioBridge = spotifyAudioBridge,
+        onInvalidateSockets = onInvalidateSockets,
+    )
+
+    private val playbackChunkedFactory: DataSource.Factory = ChunkedRangeDataSource.Factory(
+        upstreamFactory = okHttpDataSourceFactory,
+        onHotFailover = playbackResolver::hotRefreshResolvedSpec,
+    )
+
+    private val downloadChunkedFactory: DataSource.Factory = ChunkedRangeDataSource.Factory(
+        upstreamFactory = okHttpDataSourceFactory,
+        onHotFailover = downloadResolver::hotRefreshResolvedSpec,
     )
 
     private val networkUpstreamFactory: DataSource.Factory = ResolvingDataSource.Factory(
-        chunkedHttpFactory,
-        StreamUriResolver(ytmStreamProvider, isOfflineOnly, forceHighQuality = false, spotifyAudioBridge = spotifyAudioBridge),
+        playbackChunkedFactory,
+        playbackResolver,
     )
 
     private val downloadHighQualityUpstreamFactory: DataSource.Factory = ResolvingDataSource.Factory(
-        chunkedHttpFactory,
-        StreamUriResolver(ytmStreamProvider, isOfflineOnly, forceHighQuality = true, spotifyAudioBridge = spotifyAudioBridge),
+        downloadChunkedFactory,
+        downloadResolver,
     )
 
     private val streamCacheFactory: CacheDataSource.Factory = CacheDataSource.Factory()

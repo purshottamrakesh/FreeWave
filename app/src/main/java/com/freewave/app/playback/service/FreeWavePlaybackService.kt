@@ -12,6 +12,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -37,8 +38,13 @@ import com.freewave.app.playback.dsp.SpatialAudioProcessor
 import com.freewave.app.playback.dsp.computeReplayGainLinear
 import com.freewave.app.playback.source.FreeWaveLoadErrorHandlingPolicy
 import com.freewave.app.playback.source.NetworkResilienceMonitor
+import com.freewave.app.playback.source.OfflineOnlyException
 import com.freewave.app.playback.source.PlaybackDataSourceFactory
+import com.freewave.app.playback.source.QueuePreWarmer
+import com.freewave.app.playback.source.StreamUriResolver
+import com.freewave.app.playback.source.UnplayableTrackHealer
 import com.freewave.app.playback.source.YtmStreamProvider
+import com.freewave.app.playback.source.YtmStreamResolutionException
 import com.freewave.app.playback.toMediaItem
 import com.freewave.app.playback.toPlaybackTrack
 import com.google.common.util.concurrent.ListenableFuture
@@ -46,10 +52,13 @@ import com.google.common.util.concurrent.SettableFuture
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -79,16 +88,29 @@ class FreeWavePlaybackService : MediaSessionService() {
     @Inject
     lateinit var networkResilienceMonitor: NetworkResilienceMonitor
 
+    @Inject
+    lateinit var unplayableTrackHealer: UnplayableTrackHealer
+
+    @Inject
+    lateinit var queuePreWarmer: QueuePreWarmer
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaSession: MediaSession? = null
     private var crossfadeRampController: CrossfadeRampController? = null
+    private var activeErrorRecoveryJob: Job? = null
 
     @Volatile
     private var currentTrackLoudnessDb: Float? = null
 
     @Volatile
     private var pendingNetworkRecovery: Pair<Int, Long>? = null
+
+    @Volatile
+    private var lastErrorMediaIndex: Int = -1
+
+    @Volatile
+    private var consecutiveErrorsOnIndex: Int = 0
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -120,9 +142,7 @@ class FreeWavePlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 60_000, 1_500, 2_500)
-            .build()
+        val loadControl = buildFastStartLoadControl()
 
         val loadErrorHandlingPolicy = FreeWaveLoadErrorHandlingPolicy { uri, _ ->
             networkResilienceMonitor.onHttpAuthOrSocketStale(uri)
@@ -163,6 +183,12 @@ class FreeWavePlaybackService : MediaSessionService() {
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     crossfadeController.onMediaItemAutoTransition(player)
                 }
+                val newIdx = player.currentMediaItemIndex
+                if (newIdx != lastErrorMediaIndex) {
+                    consecutiveErrorsOnIndex = 0
+                    lastErrorMediaIndex = newIdx
+                }
+                prewarmQueueFromPlayer(player)
                 val trackId = mediaItem?.mediaId ?: return
                 serviceScope.launch {
                     val existing = libraryRepository.observeTrack(trackId).first()
@@ -197,26 +223,77 @@ class FreeWavePlaybackService : MediaSessionService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                val uriStr = player.currentMediaItem?.localConfiguration?.uri?.toString() ?: return
-                if (uriStr.startsWith("ytm://")) {
-                    val videoId = uriStr.removePrefix("ytm://").substringBefore('?')
-                    ytmStreamProvider.invalidate(videoId)
-                    if (player.playWhenReady) {
-                        val recoveryPos = player.currentPosition.coerceAtLeast(0L)
-                        pendingNetworkRecovery = player.currentMediaItemIndex to recoveryPos
-                        if (networkResilienceMonitor.isNetworkAvailable.value) {
-                            mainScope.launch {
-                                kotlinx.coroutines.delay(900L)
-                                attemptNetworkRecovery(player)
-                            }
-                        }
-                    }
+                if (hasCause<OfflineOnlyException>(error)) {
+                    pendingNetworkRecovery = null
+                    return
                 }
+                val currentItem = player.currentMediaItem ?: return
+                val uriStr = currentItem.localConfiguration?.uri?.toString().orEmpty()
+                val isYtm = uriStr.startsWith("${StreamUriResolver.YTM_SCHEME}://")
+                val isSpotify = uriStr.startsWith("${StreamUriResolver.SPOTIFY_SCHEME}://")
+                if (!isYtm && !isSpotify) return
+
+                val currentIndex = player.currentMediaItemIndex
+                val recoveryPos = player.currentPosition.coerceAtLeast(0L)
+                if (currentIndex != lastErrorMediaIndex) {
+                    lastErrorMediaIndex = currentIndex
+                    consecutiveErrorsOnIndex = 1
+                } else {
+                    consecutiveErrorsOnIndex++
+                }
+
+                val currentTrack = currentItem.toPlaybackTrack()
+                val failedVideoId = if (isYtm) {
+                    uriStr.removePrefix("${StreamUriResolver.YTM_SCHEME}://").substringBefore('?')
+                } else {
+                    currentTrack.ytmVideoId
+                }
+                failedVideoId?.takeIf { it.isNotBlank() }?.let { ytmStreamProvider.invalidate(it) }
+
+                if (!player.playWhenReady) return
+
+                val resolutionError = firstCause<YtmStreamResolutionException>(error)
+                val httpError = firstCause<HttpDataSource.InvalidResponseCodeException>(error)
+                val shouldAutoHeal = resolutionError?.isUnplayable == true ||
+                    resolutionError != null ||
+                    consecutiveErrorsOnIndex >= 2 ||
+                    httpError?.responseCode in setOf(403, 404, 410)
+
+                if (shouldAutoHeal && networkResilienceMonitor.isNetworkAvailable.value) {
+                    activeErrorRecoveryJob?.cancel()
+                    activeErrorRecoveryJob = serviceScope.launch {
+                        val healed = unplayableTrackHealer.healTrack(currentTrack, failedVideoId)
+                        if (healed != null) {
+                            withContext(Dispatchers.Main.immediate) {
+                                if (player.currentMediaItemIndex == currentIndex &&
+                                    player.currentMediaItem?.mediaId == currentItem.mediaId
+                                ) {
+                                    consecutiveErrorsOnIndex = 0
+                                    pendingNetworkRecovery = null
+                                    player.replaceMediaItem(currentIndex, healed.toMediaItem())
+                                    if (recoveryPos > 1_000L) {
+                                        player.seekTo(currentIndex, recoveryPos)
+                                    } else {
+                                        player.seekToDefaultPosition(currentIndex)
+                                    }
+                                    player.prepare()
+                                    player.play()
+                                }
+                            }
+                            return@launch
+                        }
+                        scheduleTransientRecovery(player, currentIndex, recoveryPos)
+                    }
+                    return
+                }
+
+                scheduleTransientRecovery(player, currentIndex, recoveryPos)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) {
                     pendingNetworkRecovery = null
+                    consecutiveErrorsOnIndex = 0
                 }
             }
         })
@@ -242,6 +319,36 @@ class FreeWavePlaybackService : MediaSessionService() {
         observeSleepTimerNotificationUpdates()
         observeNetworkRecovery(player)
     }
+
+    private fun prewarmQueueFromPlayer(player: Player) {
+        val count = player.mediaItemCount
+        val idx = player.currentMediaItemIndex
+        if (count <= 1 || idx !in 0 until count) return
+        val queue = (0 until count).map { player.getMediaItemAt(it).toPlaybackTrack() }
+        queuePreWarmer.prewarmUpcoming(
+            queue = queue,
+            currentIndex = idx,
+            repeatMode = RepeatMode.fromPlayerRepeatMode(player.repeatMode),
+        )
+    }
+
+    private fun scheduleTransientRecovery(player: ExoPlayer, index: Int, recoveryPos: Long) {
+        pendingNetworkRecovery = index to recoveryPos
+        if (networkResilienceMonitor.isNetworkAvailable.value) {
+            mainScope.launch {
+                delay(FAST_RETRY_DELAY_MS)
+                attemptNetworkRecovery(player)
+            }
+        }
+    }
+
+    private inline fun <reified T : Throwable> firstCause(error: Throwable): T? =
+        generateSequence<Throwable>(error) { it.cause }
+            .filterIsInstance<T>()
+            .firstOrNull()
+
+    private inline fun <reified T : Throwable> hasCause(error: Throwable): Boolean =
+        firstCause<T>(error) != null
 
     private fun observeNetworkRecovery(player: ExoPlayer) {
         mainScope.launch {
@@ -446,5 +553,24 @@ class FreeWavePlaybackService : MediaSessionService() {
     companion object {
         const val ACTION_TOGGLE_SHUFFLE = "com.freewave.app.action.TOGGLE_SHUFFLE"
         const val ACTION_CYCLE_REPEAT = "com.freewave.app.action.CYCLE_REPEAT"
+        const val FAST_START_MIN_BUFFER_MS = 12_000
+        const val FAST_START_MAX_BUFFER_MS = 60_000
+        const val FAST_START_PLAYBACK_BUFFER_MS = 300
+        const val FAST_START_REBUFFER_BUFFER_MS = 750
+        const val FAST_START_BACK_BUFFER_MS = 5_000
+        private const val FAST_RETRY_DELAY_MS = 200L
+
+        @OptIn(UnstableApi::class)
+        fun buildFastStartLoadControl(): DefaultLoadControl =
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    FAST_START_MIN_BUFFER_MS,
+                    FAST_START_MAX_BUFFER_MS,
+                    FAST_START_PLAYBACK_BUFFER_MS,
+                    FAST_START_REBUFFER_BUFFER_MS,
+                )
+                .setBackBuffer(FAST_START_BACK_BUFFER_MS, false)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build()
     }
 }

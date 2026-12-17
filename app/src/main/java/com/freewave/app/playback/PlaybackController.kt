@@ -8,6 +8,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.freewave.app.playback.service.FreeWavePlaybackService
+import com.freewave.app.playback.source.QueuePreWarmer
 import com.google.common.util.concurrent.ListenableFuture
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -72,7 +73,9 @@ data class PlaybackUiState(
 @Singleton
 class PlaybackController @Inject constructor(
     @param:ApplicationContext private val context: Context,
+    private val queuePreWarmer: QueuePreWarmer?,
 ) {
+    constructor(context: Context) : this(context, queuePreWarmer = null)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mainExecutor: Executor = ContextCompat.getMainExecutor(context)
 
@@ -311,6 +314,14 @@ class PlaybackController @Inject constructor(
         } else {
             positionTickerJob?.cancel()
             positionTickerJob = null
+        }
+
+        if (currentIdx >= 0 && queue.size > 1) {
+            queuePreWarmer?.prewarmUpcoming(
+                queue = queue,
+                currentIndex = currentIdx,
+                repeatMode = RepeatMode.fromPlayerRepeatMode(player.repeatMode),
+            )
         }
     }
 

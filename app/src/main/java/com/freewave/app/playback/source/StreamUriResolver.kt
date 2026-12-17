@@ -7,6 +7,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
 import kotlinx.coroutines.runBlocking
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -61,7 +62,10 @@ class StreamUriResolver(
     private val isOfflineOnly: () -> Boolean,
     private val forceHighQuality: Boolean = false,
     private val spotifyAudioBridge: SpotifyAudioBridge? = null,
+    private val onInvalidateSockets: (() -> Unit)? = null,
 ) : ResolvingDataSource.Resolver {
+
+    private val cacheKeyToVideoId = ConcurrentHashMap<String, String>()
 
     override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
         val uri = dataSpec.uri
@@ -96,10 +100,12 @@ class StreamUriResolver(
             else -> return dataSpec
         }
 
+        val cacheKey = dataSpec.key ?: fallbackCacheKey
+        cacheKeyToVideoId[cacheKey] = videoId
+
         val resolved = runBlocking {
             ytmStreamProvider.resolveStream(videoId, forceHighQuality = forceHighQuality)
         }
-        val cacheKey = dataSpec.key ?: fallbackCacheKey
         val mergedHeaders = if (resolved.requestHeaders.isEmpty()) {
             dataSpec.httpRequestHeaders
         } else {
@@ -108,6 +114,38 @@ class StreamUriResolver(
         return dataSpec.buildUpon()
             .setUri(resolved.uri)
             .setKey(cacheKey)
+            .setHttpRequestHeaders(mergedHeaders)
+            .build()
+    }
+
+    /**
+     * Refreshes an expired, IP-bound, or HTTP-403-rejected resolved stream mid-transfer
+     * so [ChunkedRangeDataSource] can resume immediately at the exact byte offset.
+     */
+    fun hotRefreshResolvedSpec(failedSpec: DataSpec, @Suppress("UNUSED_PARAMETER") failedHttpCode: Int): DataSpec? {
+        if (isOfflineOnly()) return null
+        val cacheKey = failedSpec.key
+        val videoId = cacheKey?.let { cacheKeyToVideoId[it] }
+            ?: cacheKey?.takeIf { it.startsWith("$YTM_SCHEME:") }?.removePrefix("$YTM_SCHEME:")
+            ?: failedSpec.uri.getQueryParameter("id")?.takeIf { it.isNotBlank() }
+            ?: return null
+
+        runCatching { onInvalidateSockets?.invoke() }
+        ytmStreamProvider.invalidate(videoId)
+
+        val refreshed = runCatching {
+            runBlocking {
+                ytmStreamProvider.resolveStream(videoId, forceHighQuality = forceHighQuality)
+            }
+        }.getOrNull() ?: return null
+
+        val mergedHeaders = if (refreshed.requestHeaders.isEmpty()) {
+            failedSpec.httpRequestHeaders
+        } else {
+            failedSpec.httpRequestHeaders + refreshed.requestHeaders
+        }
+        return failedSpec.buildUpon()
+            .setUri(refreshed.uri)
             .setHttpRequestHeaders(mergedHeaders)
             .build()
     }

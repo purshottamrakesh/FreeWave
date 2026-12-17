@@ -49,6 +49,7 @@ data class UserPreferences(
     val dynamicColor: Boolean = true,
     val offlineOnly: Boolean = false,
     val maxStreamCacheMb: Int = 1024,
+    val prewarmWifiOnly: Boolean = false,
 )
 
 @Singleton
@@ -67,6 +68,7 @@ class PreferencesRepository @Inject constructor(
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val OFFLINE_ONLY = booleanPreferencesKey("offline_only")
         val MAX_STREAM_CACHE_MB = intPreferencesKey("max_stream_cache_mb")
+        val PREWARM_WIFI_ONLY = booleanPreferencesKey("prewarm_wifi_only")
     }
 
     val preferences: Flow<UserPreferences> = dataStore.data
@@ -94,6 +96,7 @@ class PreferencesRepository @Inject constructor(
                 dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true,
                 offlineOnly = prefs[Keys.OFFLINE_ONLY] ?: false,
                 maxStreamCacheMb = (prefs[Keys.MAX_STREAM_CACHE_MB] ?: 1024).coerceIn(128, 8192),
+                prewarmWifiOnly = prefs[Keys.PREWARM_WIFI_ONLY] ?: false,
             )
         }
 
@@ -138,5 +141,9 @@ class PreferencesRepository @Inject constructor(
 
     suspend fun setMaxStreamCacheMb(maxMb: Int) {
         dataStore.edit { it[Keys.MAX_STREAM_CACHE_MB] = maxMb.coerceIn(128, 8192) }
+    }
+
+    suspend fun setPrewarmWifiOnly(enabled: Boolean) {
+        dataStore.edit { it[Keys.PREWARM_WIFI_ONLY] = enabled }
     }
 }

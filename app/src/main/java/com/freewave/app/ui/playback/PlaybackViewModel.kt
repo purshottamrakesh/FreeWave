@@ -169,6 +169,12 @@ class PlaybackViewModel @Inject constructor(
         }
     }
 
+    fun setPrewarmWifiOnly(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setPrewarmWifiOnly(enabled)
+        }
+    }
+
     fun importAutoEqUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             val fileName = resolveFileName(uri) ?: "AutoEQ Profile"

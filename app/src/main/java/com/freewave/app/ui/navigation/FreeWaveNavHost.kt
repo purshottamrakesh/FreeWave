@@ -329,6 +329,7 @@ fun FreeWaveShell(
         onClearStreamCache = viewModel::clearStreamCache,
         onSetStreamingQuality = viewModel::setStreamingQuality,
         onSetOfflineOnly = viewModel::setOfflineOnly,
+        onSetPrewarmWifiOnly = viewModel::setPrewarmWifiOnly,
         onSelectEqPreset = viewModel::selectEqPreset,
         onUpdateEqBand = viewModel::updateEqBand,
         onUpdatePreAmp = viewModel::updatePreAmp,
@@ -434,6 +435,7 @@ fun FreeWaveShellContent(
     onClearStreamCache: () -> Unit,
     onSetStreamingQuality: (StreamingQuality) -> Unit = {},
     onSetOfflineOnly: (Boolean) -> Unit = {},
+    onSetPrewarmWifiOnly: (Boolean) -> Unit = {},
     onSelectEqPreset: (String) -> Unit = {},
     onUpdateEqBand: (Int, Float) -> Unit = { _, _ -> },
     onUpdatePreAmp: (Float) -> Unit = {},
@@ -656,6 +658,7 @@ fun FreeWaveShellContent(
                         onClearStreamCache = onClearStreamCache,
                         onSetStreamingQuality = onSetStreamingQuality,
                         onSetOfflineOnly = onSetOfflineOnly,
+                        onSetPrewarmWifiOnly = onSetPrewarmWifiOnly,
                         onOpenAudioDsp = { showEqSheet = true },
                     )
                 }
@@ -963,6 +966,7 @@ private fun SettingsCacheScreen(
     onClearStreamCache: () -> Unit,
     onSetStreamingQuality: (StreamingQuality) -> Unit,
     onSetOfflineOnly: (Boolean) -> Unit,
+    onSetPrewarmWifiOnly: (Boolean) -> Unit = {},
     onOpenAudioDsp: () -> Unit,
 ) {
     LaunchedEffect(Unit) {
@@ -1059,6 +1063,28 @@ private fun SettingsCacheScreen(
             Switch(
                 checked = prefs.offlineOnly,
                 onCheckedChange = onSetOfflineOnly,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Pre-warm Queue on Wi-Fi Only",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "Data Saver: preload next tracks only on unmetered Wi-Fi instead of 5G/LTE",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+                )
+            }
+            Switch(
+                checked = prefs.prewarmWifiOnly,
+                onCheckedChange = onSetPrewarmWifiOnly,
             )
         }
         Spacer(modifier = Modifier.height(6.dp))

@@ -25,7 +25,7 @@
 
 ## ✨ Highlights & Planned Architecture
 
-> **Development Status:** FreeWave is actively being built in **19 modular, verified chunks** (`<= 30 min` each). **Chunks 1–9** are complete and verified (`64/64` JVM unit tests passing across 17 suites; Chunks 1–6 live-verified on physical Android 16 hardware). **Chunks 10–19** remain, starting with `<= 2s` Playback Latency, Pre-Warming & `UNPLAYABLE` Auto-Healing.
+> **Development Status:** FreeWave is actively being built in **19 modular, verified chunks** (`<= 30 min` each). **Chunks 1–10** are complete and verified (`71/71` JVM unit tests passing across 18 suites; Chunks 1–6 live-verified on physical Android 16 hardware). **Chunks 11–19** remain, starting with Live Circular Download Rings, MB/Speed Counters & Notification Bar.
 
 | Domain | Architecture & Capabilities | Status |
 | :--- | :--- | :---: |
@@ -33,7 +33,7 @@
 | **Local Persistence** | **Room `2.8.5`** (`tracks`, `playlists`, ordered `playlist_track_cross_ref`, `eq_presets`, `search_history`, `play_history`) + **DataStore** settings & 6 built-in EQ/spatial profiles | ✅ Done *(Chunk 2)* |
 | **Media3 Playback & Caching** | `FreeWavePlaybackService` (`MediaSessionService` + `FreeWaveBitmapLoader` + `FreeWaveMediaNotificationProvider`), `FreeWaveDownloadService`, lazy `ResolvingDataSource` for `ytm://` URIs, isolated LRU stream cache vs. `NoOpCacheEvictor` offline downloads, `PlaybackController`, `SleepTimerController` (presets + Custom duration dialog) & Library local audio picker | ✅ Done *(Chunk 3)* |
 | **On-Device Audio DSP** | Custom **Mid-Side Stereo Widener + Binaural Crossfeed + 12-Band PCM Spectrum** `SpatialAudioProcessor`, **15-band EQ** (`25 Hz – 16 kHz`) + 3-band MBC + Limiter via `DynamicsProcessing`, `AutoEqParser`, Skip Silence, Crossfade, ReplayGain/LUFS, `SpatializerHelper` & interactive `AudioDspSheet` | ✅ Done *(Chunk 4)* |
-| **Hybrid YouTube Music** | Ktor `InnerTubeClient` (`WEB_REMIX` browse/search/next + `VISIONOS`/`IOS`/`ANDROID`/`ANDROID_VR` players + per-profile `visitorData`), `NewPipeExtractor v0.27.0`, `OkHttpStreamUrlProber` (`1 MiB` cliff probe), `ChunkedRangeDataSource` (`512 KB` `&range=` chunking), `AndroidPoTokenSource` & `YtmHomeScreen`/`YtmSearchScreen`/`YtmBrowseDetailScreen` | ✅ Done *(Chunk 5)* |
+| **Hybrid YouTube Music** | Ktor `InnerTubeClient` + `NewPipeExtractor v0.27.0`, concurrent `OkHttpStreamUrlProber` (`1 MiB` cliff probe in 1 RTT), hedged parallel client racing, `300ms` fast-start `DefaultLoadControl`, hot HTTP 403 `ChunkedRangeDataSource` failover, `QueuePreWarmer` (Wi-Fi + 5G / Data Saver toggle) & `UnplayableTrackHealer` | ✅ Done *(Chunks 5 & 10)* |
 | **Account & Playlist Sync** | Keystore-encrypted YTM cookie sync (`SAPISIDHASH`, `YtmLoginWebViewDialog`), **$0 Spotify Web Auth & Direct Catalog** (Liked Songs, Playlists, Followed Artists, Saved Albums & Search) & **Default Source Switcher (`YTM | Spotify`)** with silent cached `spotify://` audio mapping | ✅ Done *(Chunks 6–9)* |
 | **Offline Downloads & Network Resilience** | Always-highest-bitrate offline downloads via `DownloadManager` (4 parallel workers), lossless WebM Opus → `.ogg` `MediaStore` export to `Music/FreeWave`, HTTP/2 OkHttp pooling & `ConnectivityManager` seamless Wi-Fi ↔ 5G switch recovery | ✅ Done *(Chunk 6 + Early 8)* |
 | **Rich Media Now Playing** | Offline-cached synced `.lrc` lyrics (`LRCLIB`), dynamic `Palette` gradients, AGSL `RuntimeShader` refraction, optional Spotify Canvas motion, seamless Audio ↔ Music Video switching & Pre-Release Security Gate | ⏳ Planned *(Chunks 15–17)* |
@@ -54,7 +54,7 @@ Detailed technical specifications for every phase live in [docs/IMPLEMENTATION_P
 - [x] **Chunk 7:** Spotify WebView Auth (`sp_dc` Cookie in Keystore) & Dynamic Web Player TOTP Token Handshake *(57/57 JVM unit tests + `assembleDebug` passing)*
 - [x] **Chunk 8:** Direct Spotify Catalog Engine (Liked Songs, Playlists, Artists, Albums, Home, Search) & Non-Destructive Room v2 Migration *(59/59 JVM unit tests + `assembleDebug` passing)*
 - [x] **Chunk 9:** Default Source Switcher (`YTM | Spotify`) & Silent Cached Audio Mapping *(64/64 JVM unit tests + `assembleDebug` passing)*
-- [ ] **Chunk 10:** `<= 2s` Playback Latency, Pre-Warming & `UNPLAYABLE` Auto-Healing *(~20–25 min)*
+- [x] **Chunk 10:** `<= 2s` Playback Latency, Pre-Warming & `UNPLAYABLE` Auto-Healing *(71/71 JVM unit tests + `assembleDebug` passing)*
 - [ ] **Chunk 11:** Live Circular Download Rings, MB/Speed Counters, Floating Pill & Rich Notification Bar *(~20–25 min)*
 - [ ] **Chunk 12:** Clean Liquid Glass Home Studio, Permissions Onboarding, Battery/AVRCP Guard & Adaptive App Icon *(~25–30 min)*
 - [ ] **Chunk 13:** Resumable Zero-Data-Loss In-App Auto-Updater & Consistent Release Signing *(~25–30 min)*

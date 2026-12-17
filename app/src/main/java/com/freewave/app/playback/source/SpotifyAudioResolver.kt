@@ -92,6 +92,11 @@ class SpotifyAudioResolver @Inject constructor(
         spotifyId: String,
         trackEntityId: String?,
         newVideoId: String,
+        fallbackTitle: String? = null,
+        fallbackArtist: String? = null,
+        fallbackAlbum: String? = null,
+        fallbackDurationMs: Long = 0L,
+        fallbackArtworkUrl: String? = null,
     ) {
         val cleanId = spotifyId.removePrefix("spotify:track:").trim()
         if (cleanId.isNotBlank()) {
@@ -102,6 +107,16 @@ class SpotifyAudioResolver @Inject constructor(
             ?: cleanId.takeIf { it.isNotBlank() }?.let { trackDao.getBySpotifyId(it) }
         if (existing != null) {
             trackDao.updateYtmVideoId(existing.id, newVideoId)
+        } else if (cleanId.isNotBlank() && !fallbackTitle.isNullOrBlank()) {
+            val stub = SpotifyTrackItem(
+                spotifyId = cleanId,
+                title = fallbackTitle,
+                artists = fallbackArtist.orEmpty(),
+                album = fallbackAlbum,
+                durationMs = fallbackDurationMs,
+                artworkUrl = fallbackArtworkUrl,
+            )
+            trackDao.upsert(stub.toSpotifyTrackEntity().copy(ytmVideoId = newVideoId))
         }
     }
 }

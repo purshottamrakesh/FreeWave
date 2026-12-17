@@ -14,21 +14,24 @@ import java.io.IOException
 /**
  * Splits open-ended YouTube CDN (`googlevideo.com`) reads into bounded HTTP byte-range chunks
  * ([DEFAULT_CHUNK_SIZE_BYTES]), avoiding YouTube CDN HTTP 403 rejections on open-ended GET/range
- * requests while accelerating transfer throughput and surviving mid-stream Wi-Fi <-> 5G handoffs.
+ * requests while performing hot mid-stream 403/socket failover across `Wi-Fi <-> 5G` switches.
  */
 @OptIn(UnstableApi::class)
 class ChunkedRangeDataSource(
     private val upstream: DataSource,
     private val chunkSizeBytes: Long = DEFAULT_CHUNK_SIZE_BYTES,
+    private val onHotFailover: ((failedSpec: DataSpec, failedHttpCode: Int) -> DataSpec?)? = null,
 ) : DataSource {
 
     class Factory(
         private val upstreamFactory: DataSource.Factory,
         private val chunkSizeBytes: Long = DEFAULT_CHUNK_SIZE_BYTES,
+        private val onHotFailover: ((failedSpec: DataSpec, failedHttpCode: Int) -> DataSpec?)? = null,
     ) : DataSource.Factory {
         override fun createDataSource(): DataSource = ChunkedRangeDataSource(
             upstream = upstreamFactory.createDataSource(),
             chunkSizeBytes = chunkSizeBytes,
+            onHotFailover = onHotFailover,
         )
     }
 
@@ -41,27 +44,20 @@ class ChunkedRangeDataSource(
     private var chunkOpen: Boolean = false
     private var currentChunkBytesRead: Long = 0L
     private var currentChunkRequestedLen: Long = 0L
+    private var hotFailoverCount: Int = 0
 
     override fun addTransferListener(transferListener: TransferListener) {
         upstream.addTransferListener(transferListener)
     }
 
     override fun open(dataSpec: DataSpec): Long {
-        baseSpec = dataSpec
+        hotFailoverCount = 0
         currentPosition = dataSpec.position.coerceAtLeast(0L)
         requestedRemaining = dataSpec.length
-
-        val isGoogleVideo = dataSpec.uri.host?.contains("googlevideo.com", ignoreCase = true) == true
-        val clen = if (isGoogleVideo) extractClenBytes(dataSpec.uri) else null
-        totalKnownBytes = clen ?: C.LENGTH_UNSET.toLong()
-        useQueryRangeParam = isGoogleVideo && clen != null && clen > 0L
-
-        val alreadySmallBounded = dataSpec.length != C.LENGTH_UNSET.toLong() && dataSpec.length <= chunkSizeBytes
-        passthroughMode = !isGoogleVideo || (!useQueryRangeParam && alreadySmallBounded)
+        configureForSpec(dataSpec)
 
         if (passthroughMode) {
-            chunkOpen = true
-            return upstream.open(dataSpec)
+            return openPassthroughWithFailover(dataSpec)
         }
 
         openNextChunk()
@@ -89,7 +85,15 @@ class ChunkedRangeDataSource(
                 }
             }
 
-            val bytesRead = upstream.read(buffer, offset, length)
+            val bytesRead = try {
+                upstream.read(buffer, offset, length)
+            } catch (ioErr: IOException) {
+                if (ioErr !is OfflineOnlyException && tryHotFailoverForChunk(httpCodeFrom(ioErr))) {
+                    continue
+                }
+                throw ioErr
+            }
+
             if (bytesRead > 0) {
                 currentPosition += bytesRead
                 currentChunkBytesRead += bytesRead
@@ -121,6 +125,52 @@ class ChunkedRangeDataSource(
         closeCurrentChunkQuietly()
     }
 
+    private fun configureForSpec(spec: DataSpec) {
+        baseSpec = spec
+        val isGoogleVideo = spec.uri.host?.contains("googlevideo.com", ignoreCase = true) == true
+        val clen = if (isGoogleVideo) extractClenBytes(spec.uri) else null
+        totalKnownBytes = clen ?: C.LENGTH_UNSET.toLong()
+        useQueryRangeParam = isGoogleVideo && clen != null && clen > 0L
+
+        val alreadySmallBounded = requestedRemaining != C.LENGTH_UNSET.toLong() &&
+            requestedRemaining <= chunkSizeBytes
+        passthroughMode = !isGoogleVideo || (!useQueryRangeParam && alreadySmallBounded)
+    }
+
+    private fun openPassthroughWithFailover(initialSpec: DataSpec): Long {
+        while (true) {
+            try {
+                chunkOpen = true
+                return upstream.open(baseSpec ?: initialSpec)
+            } catch (ioErr: IOException) {
+                chunkOpen = false
+                runCatching { upstream.close() }
+                val httpCode = httpCodeFrom(ioErr)
+                if (ioErr !is OfflineOnlyException &&
+                    (httpCode in RECOVERABLE_HTTP_CODES || httpCode == 0) &&
+                    tryHotFailover(httpCode)
+                ) {
+                    val refreshed = baseSpec!!
+                    configureForSpec(refreshed)
+                    if (!passthroughMode) {
+                        openNextChunk()
+                        return when {
+                            initialSpec.length != C.LENGTH_UNSET.toLong() -> initialSpec.length
+                            totalKnownBytes > 0L -> (totalKnownBytes - currentPosition).coerceAtLeast(0L)
+                            else -> C.LENGTH_UNSET.toLong()
+                        }
+                    }
+                    baseSpec = refreshed.buildUpon()
+                        .setPosition(currentPosition)
+                        .setLength(requestedRemaining)
+                        .build()
+                    continue
+                }
+                throw ioErr
+            }
+        }
+    }
+
     private fun hasMoreBytesToFetch(): Boolean {
         if (requestedRemaining == 0L) return false
         if (totalKnownBytes > 0L && currentPosition >= totalKnownBytes) return false
@@ -128,53 +178,85 @@ class ChunkedRangeDataSource(
     }
 
     private fun openNextChunk(): Boolean {
-        val spec = baseSpec ?: throw IOException("DataSpec is missing")
-        var len = chunkSizeBytes
-        if (requestedRemaining != C.LENGTH_UNSET.toLong()) {
-            len = minOf(len, requestedRemaining)
-        }
-        if (totalKnownBytes > 0L) {
-            val remainingInFile = (totalKnownBytes - currentPosition).coerceAtLeast(0L)
-            if (remainingInFile == 0L) return false
-            len = minOf(len, remainingInFile)
-        }
-        if (len <= 0L) return false
+        while (true) {
+            val spec = baseSpec ?: throw IOException("DataSpec is missing")
+            var len = chunkSizeBytes
+            if (requestedRemaining != C.LENGTH_UNSET.toLong()) {
+                len = minOf(len, requestedRemaining)
+            }
+            if (totalKnownBytes > 0L) {
+                val remainingInFile = (totalKnownBytes - currentPosition).coerceAtLeast(0L)
+                if (remainingInFile == 0L) return false
+                len = minOf(len, remainingInFile)
+            }
+            if (len <= 0L) return false
 
-        val chunkSpec = if (useQueryRangeParam) {
-            val endInclusive = currentPosition + len - 1L
-            val rangedUri = Uri.parse(withQueryRange(spec.uri.toString(), currentPosition, endInclusive))
-            spec.buildUpon()
-                .setUri(rangedUri)
-                .setPosition(0L)
-                .setLength(C.LENGTH_UNSET.toLong())
-                .setFlags(spec.flags or DataSpec.FLAG_ALLOW_GZIP)
-                .build()
-        } else {
-            spec.buildUpon()
-                .setPosition(currentPosition)
-                .setLength(len)
-                .setFlags(spec.flags or DataSpec.FLAG_ALLOW_GZIP)
-                .build()
-        }
+            val chunkSpec = if (useQueryRangeParam) {
+                val endInclusive = currentPosition + len - 1L
+                val rangedUri = Uri.parse(withQueryRange(spec.uri.toString(), currentPosition, endInclusive))
+                spec.buildUpon()
+                    .setUri(rangedUri)
+                    .setPosition(0L)
+                    .setLength(C.LENGTH_UNSET.toLong())
+                    .setFlags(spec.flags or DataSpec.FLAG_ALLOW_GZIP)
+                    .build()
+            } else {
+                spec.buildUpon()
+                    .setPosition(currentPosition)
+                    .setLength(len)
+                    .setFlags(spec.flags or DataSpec.FLAG_ALLOW_GZIP)
+                    .build()
+            }
 
-        try {
-            upstream.open(chunkSpec)
-        } catch (httpErr: HttpDataSource.InvalidResponseCodeException) {
-            Log.w(
-                TAG,
-                "HTTP ${httpErr.responseCode} on ${chunkSpec.uri.host} pos=${chunkSpec.position} len=${chunkSpec.length}",
-            )
-            throw httpErr
-        }
-        chunkOpen = true
-        currentChunkBytesRead = 0L
-        currentChunkRequestedLen = len
+            try {
+                upstream.open(chunkSpec)
+                chunkOpen = true
+                currentChunkBytesRead = 0L
+                currentChunkRequestedLen = len
 
-        if (totalKnownBytes <= 0L) {
-            parseContentRangeTotal(upstream.responseHeaders)?.let { total ->
-                totalKnownBytes = total
+                if (totalKnownBytes <= 0L) {
+                    parseContentRangeTotal(upstream.responseHeaders)?.let { total ->
+                        totalKnownBytes = total
+                    }
+                }
+                return true
+            } catch (httpErr: HttpDataSource.InvalidResponseCodeException) {
+                Log.w(
+                    TAG,
+                    "HTTP ${httpErr.responseCode} on ${chunkSpec.uri.host} pos=${chunkSpec.position} len=${chunkSpec.length}",
+                )
+                runCatching { upstream.close() }
+                if (httpErr.responseCode in RECOVERABLE_HTTP_CODES &&
+                    tryHotFailover(httpErr.responseCode)
+                ) {
+                    continue
+                }
+                throw httpErr
+            } catch (ioErr: IOException) {
+                runCatching { upstream.close() }
+                if (ioErr !is OfflineOnlyException && tryHotFailover(0)) {
+                    continue
+                }
+                throw ioErr
             }
         }
+    }
+
+    private fun tryHotFailoverForChunk(httpCode: Int): Boolean {
+        closeCurrentChunkQuietly()
+        if (httpCode != 0 && httpCode !in RECOVERABLE_HTTP_CODES) return false
+        return tryHotFailover(httpCode)
+    }
+
+    private fun tryHotFailover(httpCode: Int): Boolean {
+        val currentBase = baseSpec ?: return false
+        val failoverHandler = onHotFailover ?: return false
+        if (hotFailoverCount >= MAX_HOT_FAILOVER_ATTEMPTS) return false
+        hotFailoverCount++
+
+        val refreshed = runCatching { failoverHandler(currentBase, httpCode) }.getOrNull() ?: return false
+        Log.i(TAG, "Hot stream failover #$hotFailoverCount succeeded at byte $currentPosition (http=$httpCode)")
+        configureForSpec(refreshed)
         return true
     }
 
@@ -188,9 +270,14 @@ class ChunkedRangeDataSource(
         }
     }
 
+    private fun httpCodeFrom(ioErr: IOException): Int =
+        (ioErr as? HttpDataSource.InvalidResponseCodeException)?.responseCode ?: 0
+
     companion object {
         private const val TAG = "ChunkedRangeDataSource"
         const val DEFAULT_CHUNK_SIZE_BYTES = 512L * 1024L
+        const val MAX_HOT_FAILOVER_ATTEMPTS = 2
+        private val RECOVERABLE_HTTP_CODES = setOf(403, 404, 410)
 
         private val CONTENT_RANGE_REGEX = Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)
         private val QUERY_RANGE_REGEX = Regex("""([?&])range=[^&]*&?""")

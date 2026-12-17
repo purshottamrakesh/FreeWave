@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import androidx.annotation.VisibleForTesting
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,9 @@ class NetworkResilienceMonitor @Inject constructor(
     private val _isNetworkAvailable = MutableStateFlow(computeInitialConnected())
     val isNetworkAvailable: StateFlow<Boolean> = _isNetworkAvailable.asStateFlow()
 
+    private val _isUnmeteredNetwork = MutableStateFlow(computeInitialUnmetered())
+    val isUnmeteredNetwork: StateFlow<Boolean> = _isUnmeteredNetwork.asStateFlow()
+
     private val _networkEpoch = MutableStateFlow(0L)
     val networkEpoch: StateFlow<Long> = _networkEpoch.asStateFlow()
 
@@ -63,6 +67,14 @@ class NetworkResilienceMonitor @Inject constructor(
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
+    private fun computeInitialUnmetered(): Boolean {
+        val cm = connectivityManager ?: return false
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
     private fun registerCallback() {
         val cm = connectivityManager ?: return
         runCatching {
@@ -73,6 +85,10 @@ class NetworkResilienceMonitor @Inject constructor(
                         val switchedInterface = lastNetworkHandle != null && handle != lastNetworkHandle
                         lastNetworkHandle = handle
                         _isNetworkAvailable.value = true
+                        _isUnmeteredNetwork.value = runCatching {
+                            cm.getNetworkCapabilities(network)
+                                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+                        }.getOrDefault(false)
                         if (switchedInterface) {
                             resetNetworkStateAsync()
                         }
@@ -86,13 +102,19 @@ class NetworkResilienceMonitor @Inject constructor(
                         val hasInternet =
                             networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                         _isNetworkAvailable.value = hasInternet
+                        _isUnmeteredNetwork.value = hasInternet &&
+                            networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                     }
 
                     override fun onLost(network: Network) {
                         val active = cm.activeNetwork
-                        val stillConnected = active != null && cm.getNetworkCapabilities(active)
+                        val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
+                        val stillConnected = activeCaps
                             ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
                         _isNetworkAvailable.value = stillConnected
+                        _isUnmeteredNetwork.value = activeCaps != null &&
+                            stillConnected &&
+                            activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                         if (!stillConnected) {
                             resetNetworkStateAsync()
                         }
@@ -107,5 +129,11 @@ class NetworkResilienceMonitor @Inject constructor(
             runCatching { okHttpClient.connectionPool.evictAll() }
             ytmStreamProvider.clearAllCached()
         }
+    }
+
+    @VisibleForTesting
+    fun overrideConnectivityForTest(available: Boolean, unmetered: Boolean) {
+        _isNetworkAvailable.value = available
+        _isUnmeteredNetwork.value = available && unmetered
     }
 }
