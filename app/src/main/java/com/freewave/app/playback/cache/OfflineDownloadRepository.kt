@@ -22,6 +22,8 @@ import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
 import com.freewave.app.data.local.entity.TrackEntity
 import com.freewave.app.data.local.entity.TrackSource
+import com.freewave.app.data.remote.spotify.SpotifyTrackItem
+import com.freewave.app.data.remote.spotify.toSpotifyTrackEntity
 import com.freewave.app.data.remote.ytm.YtmTrackItem
 import com.freewave.app.data.repository.LibraryRepository
 import com.freewave.app.playback.PlaybackTrack
@@ -124,6 +126,10 @@ class OfflineDownloadRepository @Inject constructor(
         downloadTrackEntity(entity)
     }
 
+    fun downloadSpotifyTrack(track: SpotifyTrackItem) {
+        downloadTrackEntity(track.toSpotifyTrackEntity())
+    }
+
     fun downloadTrackEntity(track: TrackEntity) {
         if (track.source == TrackSource.LOCAL && !track.localUri.isNullOrBlank()) return
         scope.launch {
@@ -135,11 +141,11 @@ class OfflineDownloadRepository @Inject constructor(
 
     fun downloadTracks(tracks: List<TrackEntity>) {
         if (tracks.isEmpty()) return
-        val ytmTracks = tracks.filter { it.source == TrackSource.YTM }
-        if (ytmTracks.isEmpty()) return
+        val downloadableTracks = tracks.filter { it.source != TrackSource.LOCAL }
+        if (downloadableTracks.isEmpty()) return
         scope.launch {
-            libraryRepository.upsertTracks(ytmTracks)
-            ytmTracks.forEach { entity ->
+            libraryRepository.upsertTracks(downloadableTracks)
+            downloadableTracks.forEach { entity ->
                 FreeWaveDownloadService.enqueueDownload(context, entity.toPlaybackTrack())
             }
         }
@@ -147,10 +153,12 @@ class OfflineDownloadRepository @Inject constructor(
 
     fun downloadPlaybackTrack(track: PlaybackTrack) {
         if (track.isLocal) return
+        val isSpotify = track.id.startsWith("spotify:") || !track.spotifyId.isNullOrBlank()
         val entity = TrackEntity(
             id = track.cacheKey,
-            source = TrackSource.YTM,
-            ytmVideoId = track.ytmVideoId ?: track.cacheKey.removePrefix("ytm:"),
+            source = if (isSpotify) TrackSource.SPOTIFY else TrackSource.YTM,
+            ytmVideoId = track.ytmVideoId ?: if (!isSpotify) track.cacheKey.removePrefix("ytm:") else null,
+            spotifyId = track.spotifyId ?: if (isSpotify) track.cacheKey.removePrefix("spotify:") else null,
             title = track.title,
             artist = track.artist,
             album = track.album,
@@ -165,7 +173,7 @@ class OfflineDownloadRepository @Inject constructor(
             FreeWaveDownloadService.removeDownload(context, contentId)
             val existing = libraryRepository.getTrackById(contentId)
             val storedUri = existing?.localUri
-            if (existing != null && existing.source == TrackSource.YTM && !storedUri.isNullOrBlank()) {
+            if (existing != null && existing.source != TrackSource.LOCAL && !storedUri.isNullOrBlank()) {
                 deleteExportedFile(storedUri)
                 libraryRepository.updateTrackLocalUri(contentId, null)
             }

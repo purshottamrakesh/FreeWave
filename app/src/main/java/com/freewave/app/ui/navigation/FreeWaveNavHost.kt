@@ -46,8 +46,10 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -65,6 +67,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -96,8 +99,11 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.freewave.app.data.local.entity.PlaylistEntity
 import com.freewave.app.data.local.entity.SearchHistoryEntity
+import com.freewave.app.data.local.entity.SpotifyAlbumEntity
+import com.freewave.app.data.local.entity.SpotifyArtistEntity
 import com.freewave.app.data.local.entity.TrackEntity
 import com.freewave.app.data.preferences.AccountSessionState
+import com.freewave.app.data.preferences.DefaultMusicSource
 import com.freewave.app.data.preferences.StreamingQuality
 import com.freewave.app.data.remote.spotify.SpotifyCollection
 import com.freewave.app.data.remote.ytm.YtmSearchFilter
@@ -128,6 +134,7 @@ import com.freewave.app.ui.playback.TrackArtworkBadge
 import com.freewave.app.ui.playback.formatPlaybackDuration
 import com.freewave.app.ui.theme.FreeWaveTheme
 import com.freewave.app.ui.theme.liquidGlass
+import com.freewave.app.ui.ytm.FixAudioSourceUiState
 import com.freewave.app.ui.ytm.YtmBrowseDetailScreen
 import com.freewave.app.ui.ytm.YtmBrowseViewModel
 import com.freewave.app.ui.ytm.YtmDetailUiState
@@ -183,8 +190,12 @@ fun FreeWaveShell(
     val recentSearches by ytmViewModel.recentSearches.collectAsStateWithLifecycle()
     val ytmDetailStates by ytmViewModel.detailStates.collectAsStateWithLifecycle()
     val downloadsById by ytmViewModel.downloadsById.collectAsStateWithLifecycle()
+    val activeMusicSource by ytmViewModel.activeMusicSource.collectAsStateWithLifecycle()
+    val fixAudioState by ytmViewModel.fixAudioState.collectAsStateWithLifecycle()
 
     val playlists by accountViewModel.playlists.collectAsStateWithLifecycle()
+    val spotifyFollowedArtists by accountViewModel.spotifyFollowedArtists.collectAsStateWithLifecycle()
+    val spotifySavedAlbums by accountViewModel.spotifySavedAlbums.collectAsStateWithLifecycle()
     val selectedPlaylistId by accountViewModel.selectedPlaylistId.collectAsStateWithLifecycle()
     val selectedPlaylistTracks by accountViewModel.selectedPlaylistTracks.collectAsStateWithLifecycle()
     val accountSession by accountViewModel.accountSession.collectAsStateWithLifecycle()
@@ -234,6 +245,8 @@ fun FreeWaveShell(
         cacheStats = cacheStats,
         downloadsById = downloadsById,
         playlists = playlists,
+        spotifyFollowedArtists = spotifyFollowedArtists,
+        spotifySavedAlbums = spotifySavedAlbums,
         selectedPlaylistId = selectedPlaylistId,
         selectedPlaylistTracks = selectedPlaylistTracks,
         accountSession = accountSession,
@@ -243,6 +256,18 @@ fun FreeWaveShell(
         ytmSearchState = ytmSearchState,
         recentSearches = recentSearches,
         ytmDetailStates = ytmDetailStates,
+        activeMusicSource = activeMusicSource,
+        fixAudioState = fixAudioState,
+        onSelectMusicSource = { target ->
+            if (target == DefaultMusicSource.SPOTIFY && !accountSession.spotifyConnected) {
+                accountViewModel.openSpotifyLoginDialog()
+            } else {
+                ytmViewModel.selectDefaultMusicSource(target)
+            }
+        },
+        onOpenFixAudioSource = ytmViewModel::openFixAudioSource,
+        onApplyAlternateAudio = ytmViewModel::applyAlternateAudioSource,
+        onDismissFixAudio = ytmViewModel::dismissFixAudioSource,
         onRefreshHome = { ytmViewModel.loadHome(forceRefresh = true) },
         onLoadMoreHome = ytmViewModel::loadMoreHome,
         onSearchQueryChange = ytmViewModel::updateSearchQuery,
@@ -331,6 +356,8 @@ fun FreeWaveShellContent(
     cacheStats: CacheStats,
     downloadsById: Map<String, OfflineDownloadEntry> = emptyMap(),
     playlists: List<PlaylistEntity> = emptyList(),
+    spotifyFollowedArtists: List<SpotifyArtistEntity> = emptyList(),
+    spotifySavedAlbums: List<SpotifyAlbumEntity> = emptyList(),
     selectedPlaylistId: String? = null,
     selectedPlaylistTracks: List<TrackEntity> = emptyList(),
     accountSession: AccountSessionState = AccountSessionState(),
@@ -340,6 +367,12 @@ fun FreeWaveShellContent(
     ytmSearchState: YtmSearchUiState = YtmSearchUiState(),
     recentSearches: List<SearchHistoryEntity> = emptyList(),
     ytmDetailStates: Map<String, YtmDetailUiState> = emptyMap(),
+    activeMusicSource: DefaultMusicSource = DefaultMusicSource.YTM,
+    fixAudioState: FixAudioSourceUiState = FixAudioSourceUiState(),
+    onSelectMusicSource: (DefaultMusicSource) -> Unit = {},
+    onOpenFixAudioSource: (PlaybackTrack) -> Unit = {},
+    onApplyAlternateAudio: (YtmTrackItem) -> Unit = {},
+    onDismissFixAudio: () -> Unit = {},
     onRefreshHome: () -> Unit = {},
     onLoadMoreHome: () -> Unit = {},
     onSearchQueryChange: (String) -> Unit = {},
@@ -493,6 +526,9 @@ fun FreeWaveShellContent(
                         uiState = ytmHomeState,
                         playbackState = playbackState,
                         downloadsById = downloadsById,
+                        activeSource = activeMusicSource,
+                        spotifyConnected = accountSession.spotifyConnected,
+                        onSelectSource = onSelectMusicSource,
                         hazeState = hazeState,
                         contentPadding = innerPadding,
                         onRefresh = onRefreshHome,
@@ -511,6 +547,9 @@ fun FreeWaveShellContent(
                         recentSearches = recentSearches,
                         playbackState = playbackState,
                         downloadsById = downloadsById,
+                        activeSource = activeMusicSource,
+                        spotifyConnected = accountSession.spotifyConnected,
+                        onSelectSource = onSelectMusicSource,
                         hazeState = hazeState,
                         contentPadding = innerPadding,
                         onQueryChange = onSearchQueryChange,
@@ -576,6 +615,8 @@ fun FreeWaveShellContent(
                         selectedPlaylistTracks = selectedPlaylistTracks,
                         downloadsById = downloadsById,
                         localTracks = localTracks,
+                        spotifyFollowedArtists = spotifyFollowedArtists,
+                        spotifySavedAlbums = spotifySavedAlbums,
                         accountSession = accountSession,
                         syncUiState = accountSyncUiState,
                         playbackState = playbackState,
@@ -599,6 +640,7 @@ fun FreeWaveShellContent(
                         onSyncSpotifyLibrary = onSyncSpotifyLibrary,
                         onSignOutSpotify = onSignOutSpotify,
                         onOpenSpotifyImport = { showSpotifySheet = true },
+                        onOpenBrowse = openBrowseDetail,
                         onDismissSyncBanner = onDismissSyncBanner,
                     )
                 }
@@ -606,6 +648,9 @@ fun FreeWaveShellContent(
                     SettingsCacheScreen(
                         cacheStats = cacheStats,
                         dspState = dspState,
+                        activeSource = activeMusicSource,
+                        spotifyConnected = accountSession.spotifyConnected,
+                        onSelectSource = onSelectMusicSource,
                         contentPadding = innerPadding,
                         onRefreshCacheStats = onRefreshCacheStats,
                         onClearStreamCache = onClearStreamCache,
@@ -643,6 +688,7 @@ fun FreeWaveShellContent(
                 onStartSleepTimer = onStartSleepTimer,
                 onStartCustomSleepTimer = onStartCustomSleepTimer,
                 onCancelSleepTimer = onCancelSleepTimer,
+                onFixAudioSource = onOpenFixAudioSource,
                 onOpenAudioDsp = { showEqSheet = true },
             )
         }
@@ -715,6 +761,74 @@ fun FreeWaveShellContent(
                 onSetReplayGain = onSetReplayGain,
             )
         }
+    }
+
+    if (fixAudioState.isOpen) {
+        AlertDialog(
+            onDismissRequest = onDismissFixAudio,
+            title = { Text("Fix Audio Source") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${fixAudioState.trackTitle} • ${fixAudioState.trackArtist}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                    )
+                    if (fixAudioState.isSearching) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("Finding alternate audio streams...")
+                        }
+                    } else if (!fixAudioState.errorMessage.isNullOrBlank()) {
+                        Text(
+                            text = fixAudioState.errorMessage,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    } else {
+                        fixAudioState.candidates.forEach { candidate ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onApplyAlternateAudio(candidate) }
+                                    .padding(vertical = 8.dp, horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = candidate.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val dur = if (candidate.durationMs > 0L) {
+                                        " • ${formatPlaybackDuration(candidate.durationMs)}"
+                                    } else {
+                                        ""
+                                    }
+                                    Text(
+                                        text = "${candidate.artist}$dur",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onDismissFixAudio) {
+                    Text("Close")
+                }
+            },
+        )
     }
 }
 
@@ -841,6 +955,9 @@ private fun MiniPlayerBar(
 private fun SettingsCacheScreen(
     cacheStats: CacheStats,
     dspState: AudioDspUiState,
+    activeSource: DefaultMusicSource = DefaultMusicSource.YTM,
+    spotifyConnected: Boolean = false,
+    onSelectSource: (DefaultMusicSource) -> Unit = {},
     contentPadding: PaddingValues,
     onRefreshCacheStats: () -> Unit,
     onClearStreamCache: () -> Unit,
@@ -880,6 +997,24 @@ private fun SettingsCacheScreen(
         )
         OutlinedButton(onClick = onClearStreamCache) {
             Text("Clear Stream Cache")
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "Default Music Source",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = activeSource == DefaultMusicSource.YTM,
+                onClick = { onSelectSource(DefaultMusicSource.YTM) },
+                label = { Text("YouTube Music") },
+            )
+            FilterChip(
+                selected = activeSource == DefaultMusicSource.SPOTIFY,
+                onClick = { onSelectSource(DefaultMusicSource.SPOTIFY) },
+                label = { Text(if (spotifyConnected) "Spotify" else "Spotify (Connect)") },
+            )
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
@@ -965,6 +1100,7 @@ private fun NowPlayingSheetContent(
     onStartSleepTimer: (Int) -> Unit,
     onStartCustomSleepTimer: (Long) -> Unit,
     onCancelSleepTimer: () -> Unit,
+    onFixAudioSource: (PlaybackTrack) -> Unit = {},
     onOpenAudioDsp: () -> Unit,
 ) {
     val track = playbackState.currentTrack
@@ -1045,6 +1181,14 @@ private fun NowPlayingSheetContent(
                         Icon(
                             imageVector = Icons.Rounded.Download,
                             contentDescription = "Download Offline",
+                        )
+                    }
+                }
+                if (track.spotifyId != null || track.id.startsWith("spotify:")) {
+                    IconButton(onClick = { onFixAudioSource(track) }) {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapHoriz,
+                            contentDescription = "Fix audio source",
                         )
                     }
                 }

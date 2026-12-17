@@ -28,6 +28,7 @@ class PlaybackDataSourceFactory(
     okHttpClient: OkHttpClient,
     ytmStreamProvider: YtmStreamProvider,
     private val isOfflineOnly: () -> Boolean,
+    spotifyAudioBridge: SpotifyAudioBridge? = null,
 ) : DataSource.Factory {
 
     private val localDataSourceFactory = DefaultDataSource.Factory(context)
@@ -38,12 +39,12 @@ class PlaybackDataSourceFactory(
 
     private val networkUpstreamFactory: DataSource.Factory = ResolvingDataSource.Factory(
         chunkedHttpFactory,
-        StreamUriResolver(ytmStreamProvider, isOfflineOnly, forceHighQuality = false),
+        StreamUriResolver(ytmStreamProvider, isOfflineOnly, forceHighQuality = false, spotifyAudioBridge = spotifyAudioBridge),
     )
 
     private val downloadHighQualityUpstreamFactory: DataSource.Factory = ResolvingDataSource.Factory(
         chunkedHttpFactory,
-        StreamUriResolver(ytmStreamProvider, isOfflineOnly, forceHighQuality = true),
+        StreamUriResolver(ytmStreamProvider, isOfflineOnly, forceHighQuality = true, spotifyAudioBridge = spotifyAudioBridge),
     )
 
     private val streamCacheFactory: CacheDataSource.Factory = CacheDataSource.Factory()

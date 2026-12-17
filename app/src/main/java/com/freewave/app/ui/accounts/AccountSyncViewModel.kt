@@ -10,6 +10,8 @@ import com.freewave.app.data.local.entity.SpotifyAlbumEntity
 import com.freewave.app.data.local.entity.SpotifyArtistEntity
 import com.freewave.app.data.local.entity.TrackEntity
 import com.freewave.app.data.preferences.AccountSessionState
+import com.freewave.app.data.preferences.DefaultMusicSource
+import com.freewave.app.data.preferences.PreferencesRepository
 import com.freewave.app.data.preferences.TokenCredentialStore
 import com.freewave.app.data.remote.spotify.MatchStatus
 import com.freewave.app.data.remote.spotify.SpotifyAuthOutcome
@@ -75,6 +77,7 @@ data class AccountSyncUiState(
 class AccountSyncViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val tokenStore: TokenCredentialStore,
+    private val preferencesRepository: PreferencesRepository,
     private val ytmRepository: YtmRepository,
     private val spotifyAuthRepository: SpotifyAuthRepository,
     private val spotifyLibraryRepository: SpotifyLibraryRepository,
@@ -199,12 +202,13 @@ class AccountSyncViewModel @Inject constructor(
             }
             when (val outcome = spotifyAuthRepository.connectWithSpDc(rawSpDc, label)) {
                 is SpotifyAuthOutcome.Connected -> {
+                    preferencesRepository.setDefaultMusicSource(DefaultMusicSource.SPOTIFY)
                     _syncUiState.update {
                         it.copy(
                             showSpotifyLoginDialog = false,
                             isVerifyingSpotifyAuth = false,
                             spotifyAuthErrorMessage = null,
-                            bannerMessage = "Spotify connected! Syncing Liked Songs, Playlists, Artists & Albums...",
+                            bannerMessage = "Spotify connected & active! Syncing Liked Songs, Playlists, Artists & Albums...",
                             errorMessage = null,
                         )
                     }
@@ -258,9 +262,12 @@ class AccountSyncViewModel @Inject constructor(
     fun signOutSpotifyAccount() {
         tokenStore.clearSpotifySession()
         clearSpotifyWebViewSessionCookies()
+        viewModelScope.launch {
+            preferencesRepository.setDefaultMusicSource(DefaultMusicSource.YTM)
+        }
         _syncUiState.update {
             it.copy(
-                bannerMessage = "Disconnected Spotify account.",
+                bannerMessage = "Disconnected Spotify account (switched default source back to YouTube Music).",
                 errorMessage = null,
             )
         }

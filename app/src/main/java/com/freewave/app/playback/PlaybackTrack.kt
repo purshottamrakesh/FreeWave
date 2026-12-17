@@ -7,6 +7,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
 import com.freewave.app.data.local.entity.TrackEntity
 import com.freewave.app.data.local.entity.TrackSource
+import com.freewave.app.data.remote.spotify.SpotifyTrackItem
 
 data class PlaybackTrack(
     val id: String,
@@ -17,10 +18,15 @@ data class PlaybackTrack(
     val artworkUri: String? = null,
     val durationMs: Long = 0L,
     val ytmVideoId: String? = null,
+    val spotifyId: String? = null,
     val isLocal: Boolean = false,
 ) {
     val cacheKey: String
-        get() = ytmVideoId?.let { "ytm:$it" } ?: id
+        get() = when {
+            id.startsWith("spotify:") -> id
+            ytmVideoId != null -> "ytm:$ytmVideoId"
+            else -> id
+        }
 }
 
 fun TrackEntity.toPlaybackTrack(): PlaybackTrack {
@@ -31,7 +37,12 @@ fun TrackEntity.toPlaybackTrack(): PlaybackTrack {
             if (!ytmVideoId.isNullOrBlank()) {
                 "ytm://$ytmVideoId"
             } else {
-                "spotify://${spotifyId ?: id.removePrefix("spotify:")}"
+                buildSpotifyPlaybackUri(
+                    spotifyId = spotifyId ?: id.removePrefix("spotify:"),
+                    title = title,
+                    artist = artist,
+                    durationMs = durationMs,
+                )
             }
         }
     }
@@ -44,8 +55,51 @@ fun TrackEntity.toPlaybackTrack(): PlaybackTrack {
         artworkUri = artworkUrl,
         durationMs = durationMs,
         ytmVideoId = ytmVideoId,
+        spotifyId = spotifyId,
         isLocal = source == TrackSource.LOCAL,
     )
+}
+
+fun SpotifyTrackItem.toPlaybackTrack(cachedYtmVideoId: String? = null): PlaybackTrack {
+    val spId = spotifyId ?: "${title.lowercase()}_${artists.lowercase()}"
+    val resolvedUri = if (!cachedYtmVideoId.isNullOrBlank()) {
+        "ytm://$cachedYtmVideoId"
+    } else {
+        buildSpotifyPlaybackUri(
+            spotifyId = spId,
+            title = title,
+            artist = artists,
+            durationMs = durationMs,
+        )
+    }
+    return PlaybackTrack(
+        id = "spotify:$spId",
+        title = title,
+        artist = artists,
+        album = album,
+        uri = resolvedUri,
+        artworkUri = artworkUrl,
+        durationMs = durationMs,
+        ytmVideoId = cachedYtmVideoId,
+        spotifyId = spotifyId,
+        isLocal = false,
+    )
+}
+
+private fun buildSpotifyPlaybackUri(
+    spotifyId: String,
+    title: String,
+    artist: String,
+    durationMs: Long,
+): String {
+    return Uri.Builder()
+        .scheme("spotify")
+        .authority(spotifyId)
+        .appendQueryParameter("title", title)
+        .appendQueryParameter("artist", artist)
+        .appendQueryParameter("durationMs", durationMs.toString())
+        .build()
+        .toString()
 }
 
 @OptIn(UnstableApi::class)

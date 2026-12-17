@@ -4,6 +4,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.freewave.app.data.local.entity.SearchHistoryEntity
 import com.freewave.app.data.local.entity.TrackEntity
+import com.freewave.app.data.preferences.DefaultMusicSource
+import com.freewave.app.data.preferences.PreferencesRepository
+import com.freewave.app.data.preferences.TokenCredentialStore
+import com.freewave.app.data.preferences.resolveEffectiveMusicSource
+import com.freewave.app.data.remote.spotify.SPOTIFY_ALBUM_BROWSE_PREFIX
+import com.freewave.app.data.remote.spotify.SPOTIFY_ARTIST_BROWSE_PREFIX
+import com.freewave.app.data.remote.spotify.SPOTIFY_PLAYLIST_BROWSE_PREFIX
+import com.freewave.app.data.remote.spotify.SpotifyWebApiClient
+import com.freewave.app.data.remote.spotify.toYtmBrowseDetail
+import com.freewave.app.data.remote.spotify.toYtmHomeFeed
+import com.freewave.app.data.remote.spotify.toYtmSearchResults
+import com.freewave.app.data.remote.spotify.toYtmTrackItem
 import com.freewave.app.data.remote.ytm.YtmBrowseDetail
 import com.freewave.app.data.remote.ytm.YtmHomeFeed
 import com.freewave.app.data.remote.ytm.YtmRepository
@@ -15,12 +27,17 @@ import com.freewave.app.playback.PlaybackController
 import com.freewave.app.playback.PlaybackTrack
 import com.freewave.app.playback.cache.OfflineDownloadEntry
 import com.freewave.app.playback.cache.OfflineDownloadRepository
+import com.freewave.app.playback.source.SpotifyAudioResolver
 import com.freewave.app.playback.toPlaybackTrack
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -51,9 +68,24 @@ data class YtmDetailUiState(
     val errorMessage: String? = null,
 )
 
+data class FixAudioSourceUiState(
+    val isOpen: Boolean = false,
+    val trackTitle: String = "",
+    val trackArtist: String = "",
+    val spotifyId: String? = null,
+    val trackEntityId: String? = null,
+    val isSearching: Boolean = false,
+    val candidates: List<YtmTrackItem> = emptyList(),
+    val errorMessage: String? = null,
+)
+
 @HiltViewModel
 class YtmBrowseViewModel @Inject constructor(
     private val ytmRepository: YtmRepository,
+    private val spotifyWebApiClient: SpotifyWebApiClient,
+    private val spotifyAudioResolver: SpotifyAudioResolver,
+    private val preferencesRepository: PreferencesRepository,
+    private val tokenStore: TokenCredentialStore,
     private val libraryRepository: LibraryRepository,
     private val playbackController: PlaybackController,
     private val offlineDownloadRepository: OfflineDownloadRepository,
@@ -61,6 +93,16 @@ class YtmBrowseViewModel @Inject constructor(
 
     val downloadsById: StateFlow<Map<String, OfflineDownloadEntry>> =
         offlineDownloadRepository.downloadsById
+
+    val activeMusicSource: StateFlow<DefaultMusicSource> = combine(
+        preferencesRepository.preferences,
+        tokenStore.sessionState,
+    ) { prefs, session ->
+        resolveEffectiveMusicSource(prefs.defaultMusicSource, session.spotifyConnected)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, DefaultMusicSource.YTM)
+
+    private val _fixAudioState = MutableStateFlow(FixAudioSourceUiState())
+    val fixAudioState: StateFlow<FixAudioSourceUiState> = _fixAudioState.asStateFlow()
 
     private val _homeState = MutableStateFlow(YtmHomeUiState(isLoading = true))
     val homeState: StateFlow<YtmHomeUiState> = _homeState.asStateFlow()
@@ -77,12 +119,38 @@ class YtmBrowseViewModel @Inject constructor(
 
     init {
         loadHome(forceRefresh = false)
+        viewModelScope.launch {
+            activeMusicSource
+                .drop(1)
+                .distinctUntilChanged()
+                .collect {
+                    loadHome(forceRefresh = true)
+                    if (_searchState.value.hasSearched && _searchState.value.query.isNotBlank()) {
+                        submitSearch(recordHistory = false)
+                    }
+                }
+        }
+    }
+
+    fun selectDefaultMusicSource(source: DefaultMusicSource) {
+        viewModelScope.launch {
+            preferencesRepository.setDefaultMusicSource(source)
+        }
     }
 
     fun loadHome(forceRefresh: Boolean = false) {
         viewModelScope.launch {
             _homeState.update { it.copy(isLoading = true, errorMessage = null) }
-            val result = ytmRepository.getHomeFeed(forceRefresh = forceRefresh)
+            val prefs = preferencesRepository.preferences.first()
+            val source = resolveEffectiveMusicSource(
+                prefs.defaultMusicSource,
+                tokenStore.sessionState.value.spotifyConnected,
+            )
+            val result = if (source == DefaultMusicSource.SPOTIFY) {
+                spotifyWebApiClient.fetchHomeFeed().map { it.toYtmHomeFeed() }
+            } else {
+                ytmRepository.getHomeFeed(forceRefresh = forceRefresh)
+            }
             _homeState.update { state ->
                 result.fold(
                     onSuccess = { feed ->
@@ -91,7 +159,7 @@ class YtmBrowseViewModel @Inject constructor(
                     onFailure = { err ->
                         state.copy(
                             isLoading = false,
-                            errorMessage = err.message ?: "Unable to load YouTube Music Home feed",
+                            errorMessage = err.message ?: "Unable to load Home feed",
                         )
                     },
                 )
@@ -155,7 +223,19 @@ class YtmBrowseViewModel @Inject constructor(
                 )
             }
             val local = ytmRepository.searchLocal(targetQuery)
-            val result = ytmRepository.search(targetQuery, filter, recordHistory = recordHistory)
+            val prefs = preferencesRepository.preferences.first()
+            val source = resolveEffectiveMusicSource(
+                prefs.defaultMusicSource,
+                tokenStore.sessionState.value.spotifyConnected,
+            )
+            val result = if (source == DefaultMusicSource.SPOTIFY) {
+                if (recordHistory) {
+                    libraryRepository.recordSearch(targetQuery)
+                }
+                spotifyWebApiClient.search(targetQuery).map { it.toYtmSearchResults(filter) }
+            } else {
+                ytmRepository.search(targetQuery, filter, recordHistory = recordHistory)
+            }
             _searchState.update { state ->
                 result.fold(
                     onSuccess = { ytm ->
@@ -222,7 +302,21 @@ class YtmBrowseViewModel @Inject constructor(
             _detailStates.update { map ->
                 map + (key to YtmDetailUiState(browseId = browseId, isLoading = true))
             }
-            val result = ytmRepository.getBrowseDetail(browseId = browseId, params = params)
+            val result = when {
+                browseId.startsWith(SPOTIFY_ARTIST_BROWSE_PREFIX) -> {
+                    val artistId = browseId.removePrefix(SPOTIFY_ARTIST_BROWSE_PREFIX)
+                    spotifyWebApiClient.fetchArtistDetail(artistId).map { it.toYtmBrowseDetail() }
+                }
+                browseId.startsWith(SPOTIFY_ALBUM_BROWSE_PREFIX) -> {
+                    val albumId = browseId.removePrefix(SPOTIFY_ALBUM_BROWSE_PREFIX)
+                    spotifyWebApiClient.fetchAlbumDetail(albumId).map { it.toYtmBrowseDetail() }
+                }
+                browseId.startsWith(SPOTIFY_PLAYLIST_BROWSE_PREFIX) -> {
+                    val playlistId = browseId.removePrefix(SPOTIFY_PLAYLIST_BROWSE_PREFIX)
+                    spotifyWebApiClient.fetchPlaylistCollection(playlistId).map { it.toYtmBrowseDetail() }
+                }
+                else -> ytmRepository.getBrowseDetail(browseId = browseId, params = params)
+            }
             _detailStates.update { map ->
                 map + (
                     key to result.fold(
@@ -251,12 +345,24 @@ class YtmBrowseViewModel @Inject constructor(
     fun playTrackWithRadio(track: YtmTrackItem) {
         playbackController.playTrack(track.toPlaybackTrack())
         viewModelScope.launch {
-            ytmRepository.persistTracksAndRecordPlay(listOf(track), playedVideoId = track.videoId)
-            ytmRepository.getRadioQueue(track.videoId, track.playlistId).onSuccess { radio ->
-                val upNext = radio.tracks.filter { it.videoId != track.videoId }
-                if (upNext.isNotEmpty()) {
-                    ytmRepository.persistTracksAndRecordPlay(upNext)
-                    playbackController.appendQueueTracks(upNext.map { it.toPlaybackTrack() })
+            val spId = track.spotifyId
+            if (spId != null) {
+                persistSpotifyTracksSafely(listOf(track), playedTrack = track)
+                val radioTracks = spotifyWebApiClient.fetchRadioTracks(spId)
+                    .filter { it.spotifyId != spId }
+                if (radioTracks.isNotEmpty()) {
+                    val ytmWrapped = radioTracks.map { it.toYtmTrackItem() }
+                    persistSpotifyTracksSafely(ytmWrapped)
+                    playbackController.appendQueueTracks(ytmWrapped.map { it.toPlaybackTrack() })
+                }
+            } else {
+                ytmRepository.persistTracksAndRecordPlay(listOf(track), playedVideoId = track.videoId)
+                ytmRepository.getRadioQueue(track.videoId, track.playlistId).onSuccess { radio ->
+                    val upNext = radio.tracks.filter { it.videoId != track.videoId }
+                    if (upNext.isNotEmpty()) {
+                        ytmRepository.persistTracksAndRecordPlay(upNext)
+                        playbackController.appendQueueTracks(upNext.map { it.toPlaybackTrack() })
+                    }
                 }
             }
         }
@@ -267,18 +373,119 @@ class YtmBrowseViewModel @Inject constructor(
         val safeIdx = startIndex.coerceIn(0, tracks.lastIndex)
         playbackController.playTracks(tracks.map { it.toPlaybackTrack() }, safeIdx)
         viewModelScope.launch {
-            ytmRepository.persistTracksAndRecordPlay(tracks, playedVideoId = tracks[safeIdx].videoId)
+            val played = tracks[safeIdx]
+            if (played.spotifyId != null) {
+                persistSpotifyTracksSafely(tracks, playedTrack = played)
+            } else {
+                ytmRepository.persistTracksAndRecordPlay(tracks, playedVideoId = played.videoId)
+            }
         }
     }
 
     fun playNext(track: YtmTrackItem) {
         playbackController.playNext(track.toPlaybackTrack())
-        viewModelScope.launch { ytmRepository.persistTracksAndRecordPlay(listOf(track)) }
+        viewModelScope.launch {
+            if (track.spotifyId != null) {
+                persistSpotifyTracksSafely(listOf(track))
+            } else {
+                ytmRepository.persistTracksAndRecordPlay(listOf(track))
+            }
+        }
     }
 
     fun addToQueue(track: YtmTrackItem) {
         playbackController.addToQueue(track.toPlaybackTrack())
-        viewModelScope.launch { ytmRepository.persistTracksAndRecordPlay(listOf(track)) }
+        viewModelScope.launch {
+            if (track.spotifyId != null) {
+                persistSpotifyTracksSafely(listOf(track))
+            } else {
+                ytmRepository.persistTracksAndRecordPlay(listOf(track))
+            }
+        }
+    }
+
+    fun openFixAudioSource(track: PlaybackTrack) {
+        val spId = track.spotifyId ?: track.id.removePrefix("spotify:").takeIf { track.id.startsWith("spotify:") }
+        viewModelScope.launch {
+            _fixAudioState.value = FixAudioSourceUiState(
+                isOpen = true,
+                trackTitle = track.title,
+                trackArtist = track.artist,
+                spotifyId = spId,
+                trackEntityId = track.id,
+                isSearching = true,
+            )
+            runCatching {
+                spotifyAudioResolver.findAlternateAudioSources(
+                    title = track.title,
+                    artist = track.artist,
+                    durationMs = track.durationMs,
+                )
+            }.onSuccess { candidates ->
+                _fixAudioState.update {
+                    it.copy(
+                        isSearching = false,
+                        candidates = candidates,
+                        errorMessage = if (candidates.isEmpty()) "No alternate audio streams found." else null,
+                    )
+                }
+            }.onFailure { err ->
+                _fixAudioState.update {
+                    it.copy(
+                        isSearching = false,
+                        errorMessage = err.message ?: "Unable to search alternate audio sources",
+                    )
+                }
+            }
+        }
+    }
+
+    fun applyAlternateAudioSource(candidate: YtmTrackItem) {
+        val state = _fixAudioState.value
+        val spId = state.spotifyId ?: state.trackEntityId?.removePrefix("spotify:") ?: ""
+        viewModelScope.launch {
+            spotifyAudioResolver.overrideAudioMapping(
+                spotifyId = spId,
+                trackEntityId = state.trackEntityId,
+                newVideoId = candidate.videoId,
+            )
+            val current = playbackController.state.value.currentTrack
+            if (current != null && (current.id == state.trackEntityId || current.spotifyId == spId)) {
+                playbackController.replaceCurrentTrack(
+                    current.copy(
+                        uri = "ytm://${candidate.videoId}",
+                        ytmVideoId = candidate.videoId,
+                    ),
+                )
+            }
+            _fixAudioState.value = FixAudioSourceUiState()
+        }
+    }
+
+    fun dismissFixAudioSource() {
+        _fixAudioState.value = FixAudioSourceUiState()
+    }
+
+    private suspend fun persistSpotifyTracksSafely(
+        tracks: List<YtmTrackItem>,
+        playedTrack: YtmTrackItem? = null,
+    ) {
+        for (item in tracks) {
+            val entityId = item.cacheKey
+            val existing = libraryRepository.getTrackById(entityId)
+            val merged = item.toTrackEntity().copy(
+                ytmVideoId = existing?.ytmVideoId ?: item.toTrackEntity().ytmVideoId,
+                localUri = existing?.localUri,
+                loudnessDb = existing?.loudnessDb,
+                isLiked = existing?.isLiked ?: false,
+                addedAt = existing?.addedAt ?: System.currentTimeMillis(),
+            )
+            if (playedTrack != null && item.cacheKey == playedTrack.cacheKey) {
+                libraryRepository.recordPlay(merged)
+            } else {
+                libraryRepository.upsertTrack(merged)
+            }
+        }
     }
 
     fun playLocalTrack(track: TrackEntity) {

@@ -197,12 +197,14 @@ fun YtmBrowseDetailScreen(
                 }
                 itemsIndexed(
                     items = detail.tracks,
-                    key = { idx, t -> "detail_${idx}_${t.videoId}" },
+                    key = { idx, t -> "detail_${idx}_${t.cacheKey}" },
                 ) { index, track ->
-                    val contentKey = "ytm:${track.videoId}"
+                    val contentKey = track.cacheKey
+                    val currentTrack = playbackState.currentTrack
                     YtmTrackRow(
                         track = track,
-                        isCurrentTrack = playbackState.currentTrack?.ytmVideoId == track.videoId,
+                        isCurrentTrack = currentTrack?.cacheKey == contentKey ||
+                            (currentTrack?.ytmVideoId != null && currentTrack.ytmVideoId == track.videoId),
                         isPlaying = playbackState.isPlaying,
                         downloadEntry = downloadsById[contentKey],
                         onPlay = {

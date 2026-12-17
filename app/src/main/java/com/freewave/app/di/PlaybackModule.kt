@@ -14,6 +14,8 @@ import com.freewave.app.playback.source.NewPipeAudioExtractor
 import com.freewave.app.playback.source.OkHttpStreamUrlProber
 import com.freewave.app.playback.source.PlaybackDataSourceFactory
 import com.freewave.app.playback.source.PoTokenSource
+import com.freewave.app.playback.source.SpotifyAudioBridge
+import com.freewave.app.playback.source.SpotifyAudioResolver
 import com.freewave.app.playback.source.StreamUrlProber
 import com.freewave.app.playback.source.YtmStreamProvider
 import dagger.Binds
@@ -55,6 +57,10 @@ abstract class PlaybackBindModule {
     @Binds
     @Singleton
     abstract fun bindStreamUrlProber(impl: OkHttpStreamUrlProber): StreamUrlProber
+
+    @Binds
+    @Singleton
+    abstract fun bindSpotifyAudioBridge(impl: SpotifyAudioResolver): SpotifyAudioBridge
 }
 
 @Module
@@ -97,6 +103,7 @@ object PlaybackModule {
         cacheHolder: CacheHolder,
         okHttpClient: OkHttpClient,
         ytmStreamProvider: YtmStreamProvider,
+        spotifyAudioBridge: SpotifyAudioBridge,
         offlineModeState: OfflineModeState,
     ): PlaybackDataSourceFactory {
         return PlaybackDataSourceFactory(
@@ -105,6 +112,7 @@ object PlaybackModule {
             okHttpClient = okHttpClient,
             ytmStreamProvider = ytmStreamProvider,
             isOfflineOnly = { offlineModeState.isOfflineOnly },
+            spotifyAudioBridge = spotifyAudioBridge,
         )
     }
 

@@ -26,17 +26,35 @@ data class YtmTrackItem(
     val playlistId: String? = null,
     val params: String? = null,
     val kind: YtmItemKind = YtmItemKind.SONG,
+    val spotifyId: String? = null,
 ) {
-    fun toTrackEntity(): TrackEntity = TrackEntity(
-        id = "ytm:$videoId",
-        source = TrackSource.YTM,
-        ytmVideoId = videoId,
-        title = title,
-        artist = artist,
-        album = album,
-        durationMs = durationMs,
-        artworkUrl = artworkUrl,
-    )
+    val cacheKey: String
+        get() = spotifyId?.let { "spotify:$it" } ?: "ytm:$videoId"
+
+    fun toTrackEntity(): TrackEntity = if (spotifyId != null) {
+        TrackEntity(
+            id = "spotify:$spotifyId",
+            source = TrackSource.SPOTIFY,
+            ytmVideoId = videoId.takeIf { it.isNotBlank() && !it.startsWith("spotify:") && it != spotifyId },
+            spotifyId = spotifyId,
+            title = title,
+            artist = artist,
+            album = album,
+            durationMs = durationMs,
+            artworkUrl = artworkUrl,
+        )
+    } else {
+        TrackEntity(
+            id = "ytm:$videoId",
+            source = TrackSource.YTM,
+            ytmVideoId = videoId,
+            title = title,
+            artist = artist,
+            album = album,
+            durationMs = durationMs,
+            artworkUrl = artworkUrl,
+        )
+    }
 
     fun toPlaybackTrack(): PlaybackTrack = toTrackEntity().toPlaybackTrack()
 }

@@ -22,7 +22,23 @@ enum class StreamingQuality {
     LOW,
 }
 
+enum class DefaultMusicSource {
+    YTM,
+    SPOTIFY,
+}
+
+fun resolveEffectiveMusicSource(
+    preferred: DefaultMusicSource,
+    spotifyConnected: Boolean,
+): DefaultMusicSource =
+    if (preferred == DefaultMusicSource.SPOTIFY && spotifyConnected) {
+        DefaultMusicSource.SPOTIFY
+    } else {
+        DefaultMusicSource.YTM
+    }
+
 data class UserPreferences(
+    val defaultMusicSource: DefaultMusicSource = DefaultMusicSource.YTM,
     val streamingQuality: StreamingQuality = StreamingQuality.AUTO,
     val crossfadeMs: Int = 0,
     val skipSilence: Boolean = false,
@@ -40,6 +56,7 @@ class PreferencesRepository @Inject constructor(
     private val dataStore: DataStore<Preferences>,
 ) {
     private object Keys {
+        val DEFAULT_MUSIC_SOURCE = stringPreferencesKey("default_music_source")
         val STREAMING_QUALITY = stringPreferencesKey("streaming_quality")
         val CROSSFADE_MS = intPreferencesKey("crossfade_ms")
         val SKIP_SILENCE = booleanPreferencesKey("skip_silence")
@@ -61,7 +78,12 @@ class PreferencesRepository @Inject constructor(
                 runCatching { StreamingQuality.valueOf(raw) }.getOrNull()
             } ?: StreamingQuality.AUTO
 
+            val source = prefs[Keys.DEFAULT_MUSIC_SOURCE]?.let { raw ->
+                runCatching { DefaultMusicSource.valueOf(raw) }.getOrNull()
+            } ?: DefaultMusicSource.YTM
+
             UserPreferences(
+                defaultMusicSource = source,
                 streamingQuality = quality,
                 crossfadeMs = (prefs[Keys.CROSSFADE_MS] ?: 0).coerceIn(0, 12_000),
                 skipSilence = prefs[Keys.SKIP_SILENCE] ?: false,
@@ -74,6 +96,10 @@ class PreferencesRepository @Inject constructor(
                 maxStreamCacheMb = (prefs[Keys.MAX_STREAM_CACHE_MB] ?: 1024).coerceIn(128, 8192),
             )
         }
+
+    suspend fun setDefaultMusicSource(source: DefaultMusicSource) {
+        dataStore.edit { it[Keys.DEFAULT_MUSIC_SOURCE] = source.name }
+    }
 
     suspend fun setStreamingQuality(quality: StreamingQuality) {
         dataStore.edit { it[Keys.STREAMING_QUALITY] = quality.name }

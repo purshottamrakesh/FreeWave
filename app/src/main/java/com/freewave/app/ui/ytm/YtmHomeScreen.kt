@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.freewave.app.data.preferences.DefaultMusicSource
 import com.freewave.app.data.remote.ytm.YtmShelfEntry
 import com.freewave.app.data.remote.ytm.YtmTrackItem
 import com.freewave.app.playback.PlaybackUiState
@@ -41,6 +43,9 @@ fun YtmHomeScreen(
     uiState: YtmHomeUiState,
     playbackState: PlaybackUiState,
     downloadsById: Map<String, OfflineDownloadEntry> = emptyMap(),
+    activeSource: DefaultMusicSource = DefaultMusicSource.YTM,
+    spotifyConnected: Boolean = false,
+    onSelectSource: (DefaultMusicSource) -> Unit = {},
     hazeState: HazeState?,
     contentPadding: PaddingValues,
     onRefresh: () -> Unit,
@@ -75,7 +80,11 @@ fun YtmHomeScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "YouTube Music • Hybrid Direct & NewPipe Streaming",
+                        text = if (activeSource == DefaultMusicSource.SPOTIFY) {
+                            "Spotify Direct • Instant Background Audio"
+                        } else {
+                            "YouTube Music • Hybrid Direct & NewPipe Streaming"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f),
                     )
@@ -83,6 +92,21 @@ fun YtmHomeScreen(
                 IconButton(onClick = onRefresh) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "Refresh Home Feed")
                 }
+            }
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = activeSource == DefaultMusicSource.YTM,
+                    onClick = { onSelectSource(DefaultMusicSource.YTM) },
+                    label = { Text("YouTube Music") },
+                )
+                FilterChip(
+                    selected = activeSource == DefaultMusicSource.SPOTIFY,
+                    onClick = { onSelectSource(DefaultMusicSource.SPOTIFY) },
+                    label = { Text(if (spotifyConnected) "Spotify" else "Spotify (Connect)") },
+                )
             }
         }
 
@@ -146,10 +170,12 @@ fun YtmHomeScreen(
             if (tracks.isNotEmpty()) {
                 items(
                     items = tracks.take(8),
-                    key = { "${section.title}_track_${it.videoId}" },
+                    key = { "${section.title}_track_${it.cacheKey}" },
                 ) { track ->
-                    val current = playbackState.currentTrack?.ytmVideoId == track.videoId
-                    val contentKey = "ytm:${track.videoId}"
+                    val currentTrack = playbackState.currentTrack
+                    val current = currentTrack?.cacheKey == track.cacheKey ||
+                        (currentTrack?.ytmVideoId != null && currentTrack.ytmVideoId == track.videoId)
+                    val contentKey = track.cacheKey
                     YtmTrackRow(
                         track = track,
                         isCurrentTrack = current,

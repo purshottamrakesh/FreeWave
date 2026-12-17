@@ -55,6 +55,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.freewave.app.data.local.entity.PlaylistEntity
 import com.freewave.app.data.local.entity.PlaylistSource
+import com.freewave.app.data.local.entity.SpotifyAlbumEntity
+import com.freewave.app.data.local.entity.SpotifyArtistEntity
 import com.freewave.app.data.local.entity.TrackEntity
 import com.freewave.app.data.preferences.AccountSessionState
 import com.freewave.app.playback.PlaybackUiState
@@ -81,6 +83,8 @@ fun LibraryHubScreen(
     selectedPlaylistTracks: List<TrackEntity>,
     downloadsById: Map<String, OfflineDownloadEntry>,
     localTracks: List<TrackEntity>,
+    spotifyFollowedArtists: List<SpotifyArtistEntity> = emptyList(),
+    spotifySavedAlbums: List<SpotifyAlbumEntity> = emptyList(),
     accountSession: AccountSessionState,
     syncUiState: AccountSyncUiState,
     playbackState: PlaybackUiState,
@@ -104,6 +108,7 @@ fun LibraryHubScreen(
     onSyncSpotifyLibrary: () -> Unit = {},
     onSignOutSpotify: () -> Unit = {},
     onOpenSpotifyImport: () -> Unit,
+    onOpenBrowse: (browseId: String, params: String?) -> Unit = { _, _ -> },
     onDismissSyncBanner: () -> Unit,
 ) {
     var activeTab by rememberSaveable { mutableStateOf(LibraryTab.PLAYLISTS) }
@@ -354,6 +359,94 @@ fun LibraryHubScreen(
                             }
                             IconButton(onClick = { onDeletePlaylist(pl.id) }) {
                                 Icon(Icons.Rounded.Delete, contentDescription = "Delete Playlist")
+                            }
+                        }
+                    }
+                }
+
+                if (spotifyFollowedArtists.isNotEmpty()) {
+                    item {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Followed Artists on Spotify (${spotifyFollowedArtists.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    item {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(spotifyFollowedArtists, key = { it.id }) { artist ->
+                                Column(
+                                    modifier = Modifier
+                                        .width(124.dp)
+                                        .liquidGlass(hazeState = hazeState, cornerRadius = 16.dp, useRefraction = false)
+                                        .clickable { onOpenBrowse("spotify:artist:${artist.spotifyArtistId}", null) }
+                                        .padding(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    TrackArtworkBadge(
+                                        artworkUri = artist.artworkUrl,
+                                        seedKey = artist.id,
+                                        isPlaying = false,
+                                        size = 76.dp,
+                                        cornerRadius = 38.dp,
+                                    )
+                                    Text(
+                                        text = artist.name,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (spotifySavedAlbums.isNotEmpty()) {
+                    item {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Saved Spotify Albums (${spotifySavedAlbums.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    item {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(spotifySavedAlbums, key = { it.id }) { album ->
+                                Column(
+                                    modifier = Modifier
+                                        .width(148.dp)
+                                        .liquidGlass(hazeState = hazeState, cornerRadius = 16.dp, useRefraction = false)
+                                        .clickable { onOpenBrowse("spotify:album:${album.spotifyAlbumId}", null) }
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    TrackArtworkBadge(
+                                        artworkUri = album.artworkUrl,
+                                        seedKey = album.id,
+                                        isPlaying = false,
+                                        size = 128.dp,
+                                        cornerRadius = 12.dp,
+                                    )
+                                    Text(
+                                        text = album.name,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = album.artists,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }

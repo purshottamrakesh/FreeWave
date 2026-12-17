@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.freewave.app.data.local.entity.SearchHistoryEntity
 import com.freewave.app.data.local.entity.TrackEntity
+import com.freewave.app.data.preferences.DefaultMusicSource
 import com.freewave.app.data.remote.ytm.YtmSearchFilter
 import com.freewave.app.data.remote.ytm.YtmShelfEntry
 import com.freewave.app.data.remote.ytm.YtmTrackItem
@@ -61,6 +62,9 @@ fun YtmSearchScreen(
     recentSearches: List<SearchHistoryEntity>,
     playbackState: PlaybackUiState,
     downloadsById: Map<String, OfflineDownloadEntry> = emptyMap(),
+    activeSource: DefaultMusicSource = DefaultMusicSource.YTM,
+    spotifyConnected: Boolean = false,
+    onSelectSource: (DefaultMusicSource) -> Unit = {},
     hazeState: HazeState?,
     contentPadding: PaddingValues,
     onQueryChange: (String) -> Unit,
@@ -87,11 +91,29 @@ fun YtmSearchScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text(
-                text = "Search",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Search",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = activeSource == DefaultMusicSource.YTM,
+                        onClick = { onSelectSource(DefaultMusicSource.YTM) },
+                        label = { Text("YTM") },
+                    )
+                    FilterChip(
+                        selected = activeSource == DefaultMusicSource.SPOTIFY,
+                        onClick = { onSelectSource(DefaultMusicSource.SPOTIFY) },
+                        label = { Text(if (spotifyConnected) "Spotify" else "Connect Spotify") },
+                    )
+                }
+            }
         }
 
         item {
@@ -275,12 +297,14 @@ fun YtmSearchScreen(
             }
             items(
                 items = results.tracks,
-                key = { "ytm_search_${it.videoId}" },
+                key = { "search_${it.cacheKey}" },
             ) { track ->
-                val contentKey = "ytm:${track.videoId}"
+                val contentKey = track.cacheKey
+                val currentTrack = playbackState.currentTrack
                 YtmTrackRow(
                     track = track,
-                    isCurrentTrack = playbackState.currentTrack?.ytmVideoId == track.videoId,
+                    isCurrentTrack = currentTrack?.cacheKey == contentKey ||
+                        (currentTrack?.ytmVideoId != null && currentTrack.ytmVideoId == track.videoId),
                     isPlaying = playbackState.isPlaying,
                     downloadEntry = downloadsById[contentKey],
                     onPlay = { onPlayYtmTrack(track) },
@@ -302,8 +326,9 @@ fun YtmSearchScreen(
             results.playlists.isEmpty()
         ) {
             item {
+                val sourceLabel = if (activeSource == DefaultMusicSource.SPOTIFY) "Spotify" else "YouTube Music"
                 Text(
-                    text = "No matching YouTube Music results found for \"${uiState.query}\".",
+                    text = "No matching $sourceLabel results found for \"${uiState.query}\".",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
                     modifier = Modifier.padding(vertical = 24.dp),

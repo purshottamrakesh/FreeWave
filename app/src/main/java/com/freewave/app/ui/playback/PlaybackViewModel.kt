@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.freewave.app.data.local.entity.TrackEntity
 import com.freewave.app.data.local.entity.TrackSource
+import com.freewave.app.data.preferences.DefaultMusicSource
 import com.freewave.app.data.preferences.PreferencesRepository
 import com.freewave.app.data.preferences.StreamingQuality
 import com.freewave.app.data.repository.LibraryRepository
@@ -153,6 +154,12 @@ class PlaybackViewModel @Inject constructor(
     fun setStreamingQuality(quality: StreamingQuality) {
         viewModelScope.launch {
             preferencesRepository.setStreamingQuality(quality)
+        }
+    }
+
+    fun setDefaultMusicSource(source: DefaultMusicSource) {
+        viewModelScope.launch {
+            preferencesRepository.setDefaultMusicSource(source)
         }
     }
 

@@ -46,11 +46,21 @@ class YtmResolverNotConfiguredException(message: String) : IOException(message)
 
 class OfflineOnlyException(message: String) : IOException(message)
 
+fun interface SpotifyAudioBridge {
+    suspend fun resolveYtmVideoId(
+        spotifyId: String,
+        titleHint: String?,
+        artistHint: String?,
+        durationMsHint: Long?,
+    ): String?
+}
+
 @OptIn(UnstableApi::class)
 class StreamUriResolver(
     private val ytmStreamProvider: YtmStreamProvider,
     private val isOfflineOnly: () -> Boolean,
     private val forceHighQuality: Boolean = false,
+    private val spotifyAudioBridge: SpotifyAudioBridge? = null,
 ) : ResolvingDataSource.Resolver {
 
     override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
@@ -59,18 +69,37 @@ class StreamUriResolver(
             throw OfflineOnlyException("Offline-only mode is enabled; skipping network URI: $uri")
         }
 
-        if (uri.scheme != YTM_SCHEME) {
-            return dataSpec
+        val (videoId, fallbackCacheKey) = when (uri.scheme) {
+            YTM_SCHEME -> {
+                val id = uri.host?.takeIf { it.isNotBlank() }
+                    ?: uri.schemeSpecificPart.removePrefix("//").substringBefore('?').takeIf { it.isNotBlank() }
+                    ?: throw IOException("Invalid ytm URI: $uri")
+                id to "ytm:$id"
+            }
+            SPOTIFY_SCHEME -> {
+                val spId = uri.host?.takeIf { it.isNotBlank() }
+                    ?: uri.schemeSpecificPart.removePrefix("//").substringBefore('?').takeIf { it.isNotBlank() }
+                    ?: throw IOException("Invalid spotify URI: $uri")
+                val bridge = spotifyAudioBridge
+                    ?: throw IOException("Spotify audio resolver unavailable for $spId")
+                val resolvedVideoId = runBlocking {
+                    bridge.resolveYtmVideoId(
+                        spotifyId = spId,
+                        titleHint = uri.getQueryParameter("title"),
+                        artistHint = uri.getQueryParameter("artist"),
+                        durationMsHint = uri.getQueryParameter("durationMs")?.toLongOrNull(),
+                    )
+                }?.takeIf { it.isNotBlank() }
+                    ?: throw IOException("Unable to resolve audio for Spotify track $spId")
+                resolvedVideoId to "spotify:$spId"
+            }
+            else -> return dataSpec
         }
-
-        val videoId = uri.host?.takeIf { it.isNotBlank() }
-            ?: uri.schemeSpecificPart.removePrefix("//").substringBefore('?').takeIf { it.isNotBlank() }
-            ?: throw IOException("Invalid ytm URI: $uri")
 
         val resolved = runBlocking {
             ytmStreamProvider.resolveStream(videoId, forceHighQuality = forceHighQuality)
         }
-        val cacheKey = dataSpec.key ?: "ytm:$videoId"
+        val cacheKey = dataSpec.key ?: fallbackCacheKey
         val mergedHeaders = if (resolved.requestHeaders.isEmpty()) {
             dataSpec.httpRequestHeaders
         } else {
@@ -85,8 +114,9 @@ class StreamUriResolver(
 
     companion object {
         const val YTM_SCHEME = "ytm"
+        const val SPOTIFY_SCHEME = "spotify"
 
         fun isNetworkBackedScheme(scheme: String?): Boolean =
-            scheme == YTM_SCHEME || scheme == "http" || scheme == "https"
+            scheme == YTM_SCHEME || scheme == SPOTIFY_SCHEME || scheme == "http" || scheme == "https"
     }
 }

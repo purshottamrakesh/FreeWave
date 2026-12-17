@@ -164,6 +164,22 @@ class PlaybackController @Inject constructor(
         }
     }
 
+    fun replaceCurrentTrack(updatedTrack: PlaybackTrack) {
+        scope.launch {
+            val controller = ensureConnected()
+            val idx = controller.currentMediaItemIndex
+            if (idx in 0 until controller.mediaItemCount) {
+                controller.replaceMediaItem(idx, updatedTrack.toMediaItem())
+                controller.prepare()
+                controller.play()
+            } else {
+                controller.setMediaItems(listOf(updatedTrack.toMediaItem()), 0, 0L)
+                controller.prepare()
+                controller.play()
+            }
+        }
+    }
+
     fun removeFromQueue(index: Int) {
         scope.launch {
             val controller = ensureConnected()
