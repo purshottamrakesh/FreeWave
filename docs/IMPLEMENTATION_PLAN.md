@@ -14,7 +14,7 @@
 
 ---
 
-## Chunked Build Plan (8 Independent Chunks)
+## Chunked Build Plan (19 Focused Chunks — Chunks 1–6 Done, Chunks 7–19 `<= 30 min` Each)
 
 Each chunk is sized to be built, compiled, and verified independently without hitting context or build limits.
 
@@ -78,15 +78,63 @@ Each chunk is sized to be built, compiled, and verified independently without hi
 - **Fuzzy Track Matcher:** Matches `title + primary artist + duration (±5s)` against YTM (preferring official audio / Topic uploads over lyric/music videos) with an interactive match-review & progress UI.
 - **Done when:** User can sign into YTM or paste any public Spotify playlist URL / CSV and immediately play the matched playlist inside FreeWave.
 
-### Chunk 7: Rich Media — Synced Lyrics, Music Video Toggle & AGSL Liquid Glass Now Playing
-- **Synced Lyrics (`LRCLIB` API):** Fetches time-synced `.lrc` lyrics (fallback to plain lyrics) with smooth auto-scroll, active-line glow, and tap-to-seek.
-- **Liquid Glass Now Playing Screen & Dynamic-Island HUD:**
-  - `Palette` color extraction from album art driving animated mesh/gradient backdrops and notification accent theming.
-  - **Haze 2.2.0** (`hazeGlass`) + **AGSL `RuntimeShader` (API 33+)** interactive refraction lens card around full-screen expanding album artwork, Dynamic-Island-inspired compact playback pill/motion controls, and frequency-reactive animated waveform scrubber synced with lyrics/chapters.
-- **Audio <-> Music Video Toggle:** Resolves matching video stream via InnerTube/NewPipe and seamlessly swaps playback at exact `currentPosition` inside a Compose `PlayerSurface` (`media3-ui-compose`).
-- **Done when:** Full-screen player renders dynamic colors, real-time synced lyrics, and switches cleanly between Audio-only and Music Video modes.
+### Chunk 7: Spotify WebView Auth (`sp_dc`) & Token Handshake *(~20–25 min, No USB Needed)*
+- **`SpotifyLoginWebViewDialog`:** Dedicated embedded Chrome-UA WebView (`accounts.spotify.com`) capturing the `sp_dc` session cookie + manual `sp_dc` paste fallback stored encrypted in Android Keystore (`SecureTokenVault`).
+- **`SpotifyAuthRepository`:** Fetches dynamic Web Player TOTP + server-time sync and exchanges `sp_dc` for personal Web Player & `client_token` (`open.spotify.com/api/token` + `clienttoken.spotify.com`) with `$0` cost and zero Spotify Developer Client ID.
+- **Done when:** WebView captures `sp_dc` cleanly and JVM unit tests verify encrypted cookie persistence, TOTP generation, and token exchange.
 
-### Chunk 8: Local File Scanner, Offline Manager & Release Build
-- **Local Audio Scanner (`MediaStore.Audio.Media`):** Indexes device FLAC/MP3/AAC/OGG/WAV files (reading embedded art/tags & multichannel metadata for hardware Spatializer) and merges them cleanly with YTM/Spotify playlists.
-- **Offline Downloads UI:** Active download queue, per-playlist/track download buttons, cache vs. download storage meter, Clear Stream Cache, and `Downloaded Only` filter toggle.
-- **Release Polish:** R8 shrinking verification, `proguard-rules.pro` validation, GitHub Release APK signing workflow.
+### Chunk 8: Direct Spotify Catalog Engine & Non-Destructive Room Migration *(~25–30 min, No USB Needed)*
+- **`SpotifyWebApiClient` & `SpotifyLibraryRepository`:** Directly fetches authenticated **Liked Songs**, **Personal & Saved Playlists**, **Followed Artists**, **Saved Albums**, **Spotify Search**, and **Home/Radio Mixes** via full paginated API/Pathfinder calls (zero truncated/broken lists).
+- **Room Schema v2 (`Migration(1, 2)`):** Non-destructive migration storing Spotify track IDs, liked flags, and catalog entities without losing existing playlists, EQ presets, or settings.
+- **Done when:** Authenticated Spotify library entities load completely and Room migration + parser JVM unit tests pass.
+
+### Chunk 9: Default Source Switcher (`YTM | Spotify`) & Silent Cached Audio Mapping *(~20–25 min, No USB Needed)*
+- **Global `DefaultMusicSource` (`YTM | SPOTIFY`):** Cold-start opens directly into `YouTube Music` with zero login gate; Settings & quick Header pill allow toggling anytime (connecting Spotify auto-activates Spotify mode and cleanly falls back to YTM if disconnected).
+- **Zero Blocking Match Wizard:** Tapping any Spotify Liked Song, Playlist track, Artist track, or Search result plays immediately by resolving full-length audio silently in the background, caching the Spotify-to-stream mapping persistently in Room, and exposing an optional *"Fix audio source"* action only in track overflow / Now Playing (retiring manual URL/CSV matching to an optional utility).
+- **Done when:** Header/Settings source switching works seamlessly and Spotify tracks map/cache silently with JVM tests passing.
+
+### Chunk 10: `<= 2s` Playback Latency, Queue Pre-Warming & `UNPLAYABLE` Auto-Healing *(~20–25 min, No USB Needed)*
+- **ExoPlayer Fast-Start & Parallel Racing:** Tune `DefaultLoadControl` (`bufferForPlaybackMs` `1,500ms` -> `~300ms`, rebuffer `~750ms`), parallelize `HybridYtmStreamProvider` client racing (`VISIONOS`/`IOS`/`ANDROID`/`NewPipe`) & concurrent `OkHttpStreamUrlProber` (`0-1023` + `1 MiB` probes), and add hot HTTP 403 failover inside `ChunkedRangeDataSource`.
+- **Queue Pre-Warming & Auto-Healing:** Pre-resolve next queue tracks in `PlaybackController` across Wi-Fi & 5G (with optional Data Saver Wi-Fi-only toggle), and auto-fallback to duration-matched clean audio / Music-Video audio whenever an unauthenticated official YTM Art Track returns `UNPLAYABLE`, fixing streaming/seek/network edge cases.
+- **Done when:** Parallel race, pre-warm, and `UNPLAYABLE` fallback unit tests pass and local compile succeeds.
+
+### Chunk 11: Live Circular Download Rings, MB/Speed Counters & Notification Bar *(~20–25 min, No USB Needed)*
+- **Live Transfer Telemetry:** Extend `OfflineDownloadEntry` with EMA-smoothed `speedBytesPerSec` and `bytesDownloaded / contentLength` (`"X.X / Y.Y MB • Z.Z MB/s"`).
+- **In-App Circular Progress & Rich Notification:** Swap static track-row download buttons for animated **circular progress rings** across Home/Search/Playlists/Downloads, add a **Floating Draggable Circular Download Pill**, and upgrade `FreeWaveDownloadService` notifications with live MB, speed, waiting state, and `Cancel` / `Retry` actions.
+- **Done when:** Circular progress widgets, speed calculation tests, and rich notification builder compile and pass unit tests.
+
+### Chunk 12: Clean Liquid Glass Home Studio, Permissions Onboarding, Battery Guard & App Icon *(~25–30 min, No USB Needed)*
+- **Liquid Glass Home Studio:** Uncluttered AMOLED + `Haze 2.2.0` Home screen with minimal glass Top Bar (greeting, `YTM / Spotify` quick-switch pill, Update badge, zero tech subtitles), compact 2-column `Jump Back In / Recently Played` tiles, crisp `Quick Picks` cards with circular download badges, glass Mood pills, and clean Album/Mix carousels.
+- **Onboarding Permissions & Background Guard:** First-launch Liquid Glass `Setup Permissions` sheet + Settings card prompting `POST_NOTIFICATIONS`, `READ_MEDIA_AUDIO`, 1-tap `REQUEST_INSTALL_PACKAGES`, OEM `PowerManager` Battery Unrestricted launcher (Xiaomi/Samsung/OnePlus/Vivo), and Bluetooth AVRCP / pause-on-disconnect polish.
+- **Official App Icon (`docs/brand/freewave_app_icon.jpg`):** Generate Android adaptive launcher mipmaps (`ic_launcher`, `ic_launcher_round`, `mipmap-anydpi-v26` on `#000000`) and wire into `AndroidManifest.xml`.
+- **Done when:** Clean APK builds with custom launcher icon, onboarding permissions sheet, and Liquid Glass Home UI.
+
+### Chunk 13: Resumable Zero-Data-Loss In-App Auto-Updater & Release Signing *(~25–30 min, No USB Needed)*
+- **GitHub Releases Auto-Updater:** Build `AppUpdateManager` (throttled launch check + daily WorkManager check + Settings trigger), Liquid Glass in-app Update Dialog/Banner & system notification, OkHttp HTTP `Range` resumable APK download synced with `NetworkResilienceMonitor` (`Wi-Fi <-> 5G+`, live `MB • Speed` & circular progress), SHA-256 verification, and `PackageInstaller` (`UpdateInstallReceiver`, scoped `FileProvider`).
+- **Signing & Upgrade Safety:** Configure consistent Release Keystore via GitHub Actions Secrets (`.github/workflows/release.yml`), strict non-destructive Room migration verification tests, and Settings JSON Backup/Restore safeguard so all user playlists, accounts, EQ presets, and settings persist across upgrades.
+- **Done when:** Updater resume, SHA-256 check, and migration safeguard unit tests pass.
+
+### Chunk 14: App & GitHub Security Hardening + Live USB Verification #1 *(~20–25 min Coding + ~25–35 min Live USB Check)*
+- **Security Hardening:** Manifest `android:allowBackup="false"`, strict HTTPS `network_security_config.xml`, locked-down Auth/poToken WebViews (no file/content/mixed-content access, HTTPS host allowlist, sign-out cookie wipe), `SafeLogger` token/signed-URL redaction, Node-24 least-privilege `android-ci.yml` + `lintDebug`, `.github/dependabot.yml`, secret scanning (Gitleaks/CodeQL), and `SECURITY.md`.
+- **Live USB Check #1 on Phone (`Chunks 7–14`):** Plug in USB debugging once to verify real Spotify WebView login (`sp_dc`), direct Liked Songs/Playlists/Artists/Home/Search, `< 2s` track start + `UNPLAYABLE` fallback, circular/MB/speed download notifications, Clean Liquid Glass Home, Permissions/Battery prompts, custom launcher icon, and resumable updater across `Wi-Fi <-> 5G+`.
+
+### Chunk 15: Synced Offline Lyrics (`LRCLIB` + Room `.lrc` Cache) *(~20–25 min, No USB Needed)*
+- **Synced Lyrics Engine:** Fetch time-synced `.lrc` lyrics (plus plain fallback) from `LRCLIB`, persist `.lrc` lyrics in Room (`Migration(2, 3)`) so synced lyrics continue working in `Offline Only Mode`, and render smooth auto-scrolling highlighted lines with tap-to-seek.
+- **Done when:** `.lrc` parser, Room offline lyrics migration, and UI compile & pass unit tests.
+
+### Chunk 16: AGSL Liquid Glass Now Playing, Spotify Canvas & Music Video Toggle *(~25–30 min, No USB Needed)*
+- **Now Playing Immersion:** `Palette` dynamic album-art color mesh, API 33+ `AGSL RuntimeShader` refraction lens card around expanding artwork, optional **Spotify Canvas** looping motion backgrounds (with Settings AMOLED battery toggle), and seamless Audio <-> Music Video `PlayerSurface` swap preserving exact `currentPosition`.
+- **Done when:** Canvas resolver, AGSL fallback/shader state, and PlayerSurface audio/video swap compile cleanly.
+
+### Chunk 17: Pre-Release APK Security Gate + Live USB Verification #2 *(~25–30 min incl. USB Check)*
+- **Automated Security & Compatibility Gate:** Release Keystore APK Signature Scheme `v2 + v3` (never `CN=Android Debug`), automated `apksigner verify --verbose`, `zipalign` + `16 KB` ELF page-alignment verification (Android 15/16), strict Android Lint security checks failing CI on errors, non-debuggable R8 `assembleRelease` (`proguard-rules.pro` verified), universal ABI packaging, and minimal Manifest/permission audit.
+- **Live USB Check #2 on Phone (`Chunks 15–17`):** Verify AGSL Now Playing, offline lyrics, Spotify Canvas, Audio/Video swap, and clean in-place Release APK installation with zero Play Protect/MIUI warnings.
+
+### Chunk 18: Local Hi-Res `MediaStore` Scanner, Storage Manager & `.freewave-backup` *(~25–30 min, No USB Needed)*
+- **Local Scanner & Storage Manager:** Auto-index device FLAC/MP3/AAC/OGG/WAV files (embedded art/tags & multichannel Spatializer metadata), add `stream_cache` vs `offline_downloads` storage analytics, Clear Cache, and `Downloaded Only` filter toggle.
+- **Portable Backup:** Implement manual `.freewave-backup` Export/Import in Settings preserving Playlists, EQ presets, AutoEQ profiles, and Preferences across devices.
+- **Done when:** MediaStore scanner queries, backup serialization, and unit tests pass cleanly.
+
+### Chunk 19: Glassmorphic Home Widget, Android Auto & Final Release Check + Live USB Verification #3 *(~25–30 min incl. USB Check)*
+- **Widget & Auto:** Frosted-glass Android Home-Screen music widget (`Glance` / RemoteViews) with artwork + Play/Pause/Next controls, structured Android Auto `MediaBrowserService` browse tree inside `FreeWavePlaybackService`, and final automated GitHub Release workflow check.
+- **Live USB Check #3 on Phone (`Chunks 18–19`):** Verify local Hi-Res scanning on device storage, MIUI Home-Screen widget rendering, `.freewave-backup` export/import, and final signed Release APK sign-off.

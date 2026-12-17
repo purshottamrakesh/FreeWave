@@ -114,6 +114,7 @@ import com.freewave.app.ui.accounts.AccountSyncViewModel
 import com.freewave.app.ui.accounts.LibraryHubScreen
 import com.freewave.app.ui.accounts.SpotifyImportSheetContent
 import com.freewave.app.ui.accounts.SpotifyImportUiState
+import com.freewave.app.ui.accounts.SpotifyLoginWebViewDialog
 import com.freewave.app.ui.accounts.YtmLoginWebViewDialog
 import com.freewave.app.ui.dsp.AudioDspSheetContent
 import com.freewave.app.ui.playback.AnimatedSegmentedProgressStrip
@@ -269,6 +270,10 @@ fun FreeWaveShell(
         onYtmAuthenticatedCookie = accountViewModel::onYtmCookieCaptured,
         onSyncYtmLibrary = accountViewModel::syncYtmLibrary,
         onSignOutYtm = accountViewModel::signOutYtm,
+        onOpenSpotifyLogin = accountViewModel::openSpotifyLoginDialog,
+        onDismissSpotifyLogin = accountViewModel::dismissSpotifyLoginDialog,
+        onSpotifySpDcCaptured = accountViewModel::onSpotifySpDcCaptured,
+        onSignOutSpotify = accountViewModel::signOutSpotifyAccount,
         onDismissSyncBanner = accountViewModel::clearSyncBanner,
         onRefreshCacheStats = viewModel::refreshCacheStats,
         onSpotifyUrlChange = accountViewModel::updateSpotifyUrlInput,
@@ -361,6 +366,10 @@ fun FreeWaveShellContent(
     onYtmAuthenticatedCookie: (String, String) -> Unit = { _, _ -> },
     onSyncYtmLibrary: () -> Unit = {},
     onSignOutYtm: () -> Unit = {},
+    onOpenSpotifyLogin: () -> Unit = {},
+    onDismissSpotifyLogin: () -> Unit = {},
+    onSpotifySpDcCaptured: (String, String) -> Unit = { _, _ -> },
+    onSignOutSpotify: () -> Unit = {},
     onDismissSyncBanner: () -> Unit = {},
     onRefreshCacheStats: () -> Unit = {},
     onSpotifyUrlChange: (String) -> Unit = {},
@@ -584,6 +593,8 @@ fun FreeWaveShellContent(
                         onOpenYtmLogin = { showYtmLoginDialog = true },
                         onSyncYtmLibrary = onSyncYtmLibrary,
                         onSignOutYtm = onSignOutYtm,
+                        onOpenSpotifyLogin = onOpenSpotifyLogin,
+                        onSignOutSpotify = onSignOutSpotify,
                         onOpenSpotifyImport = { showSpotifySheet = true },
                         onDismissSyncBanner = onDismissSyncBanner,
                     )
@@ -641,6 +652,15 @@ fun FreeWaveShellContent(
                 showYtmLoginDialog = false
                 onYtmAuthenticatedCookie(cookie, label)
             },
+        )
+    }
+
+    if (accountSyncUiState.showSpotifyLoginDialog) {
+        SpotifyLoginWebViewDialog(
+            isVerifying = accountSyncUiState.isVerifyingSpotifyAuth,
+            authErrorMessage = accountSyncUiState.spotifyAuthErrorMessage,
+            onDismiss = onDismissSpotifyLogin,
+            onSpDcCaptured = onSpotifySpDcCaptured,
         )
     }
 

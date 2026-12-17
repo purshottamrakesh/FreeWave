@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.security.KeyStore
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -21,8 +22,10 @@ data class AccountSessionState(
     val ytmSignedIn: Boolean = false,
     val ytmAccountLabel: String? = null,
     val ytmLastSyncedAtMs: Long? = null,
+    val spotifyConnected: Boolean = false,
     val spotifyTokenConfigured: Boolean = false,
     val spotifyAccountLabel: String? = null,
+    val spotifyLastSyncedAtMs: Long? = null,
 )
 
 interface TokenCredentialStore {
@@ -34,6 +37,17 @@ interface TokenCredentialStore {
     fun getSpotifyAccessToken(): String?
     fun saveSpotifyAccessToken(token: String, accountLabel: String = "Spotify Token")
     fun clearSpotifyAccessToken()
+    fun getSpotifySpDc(): String? = null
+    fun saveSpotifySpDc(spDc: String, accountLabel: String = "Spotify Account") {}
+    fun markSpotifySynced(timestampMs: Long = System.currentTimeMillis()) {}
+    fun clearSpotifySession() {}
+    fun getSpotifyPersonalToken(): String? = null
+    fun getSpotifyPersonalTokenExpiresAt(): Long = 0L
+    fun saveSpotifyPersonalToken(token: String, expiresAtMs: Long) {}
+    fun getSpotifyClientToken(): String? = null
+    fun getSpotifyClientTokenExpiresAt(): Long = 0L
+    fun saveSpotifyClientToken(token: String, expiresAtMs: Long) {}
+    fun getOrCreateSpotifyDeviceId(): String = UUID.randomUUID().toString().replace("-", "")
 }
 
 /**
@@ -94,15 +108,82 @@ class SecureTokenVault @Inject constructor(
         _sessionState.value = loadSessionState()
     }
 
+    override fun getSpotifySpDc(): String? = decrypt(KEY_SPOTIFY_SP_DC)
+
+    override fun saveSpotifySpDc(spDc: String, accountLabel: String) {
+        val clean = spDc.trim()
+        if (clean.isBlank()) return
+        encryptAndPut(KEY_SPOTIFY_SP_DC, clean)
+        prefs.edit()
+            .putString(KEY_SPOTIFY_LABEL, accountLabel)
+            .apply()
+        _sessionState.value = loadSessionState()
+    }
+
+    override fun markSpotifySynced(timestampMs: Long) {
+        prefs.edit().putLong(KEY_SPOTIFY_SYNCED_AT, timestampMs).apply()
+        _sessionState.value = loadSessionState()
+    }
+
+    override fun clearSpotifySession() {
+        prefs.edit()
+            .remove(KEY_SPOTIFY_SP_DC)
+            .remove(KEY_SPOTIFY_PERSONAL_TOKEN)
+            .remove(KEY_SPOTIFY_PERSONAL_EXPIRES)
+            .remove(KEY_SPOTIFY_CLIENT_TOKEN)
+            .remove(KEY_SPOTIFY_CLIENT_EXPIRES)
+            .remove(KEY_SPOTIFY_SYNCED_AT)
+            .apply()
+        if (decrypt(KEY_SPOTIFY_TOKEN).isNullOrBlank()) {
+            prefs.edit().remove(KEY_SPOTIFY_LABEL).apply()
+        }
+        _sessionState.value = loadSessionState()
+    }
+
+    override fun getSpotifyPersonalToken(): String? = decrypt(KEY_SPOTIFY_PERSONAL_TOKEN)
+
+    override fun getSpotifyPersonalTokenExpiresAt(): Long =
+        prefs.getLong(KEY_SPOTIFY_PERSONAL_EXPIRES, 0L)
+
+    override fun saveSpotifyPersonalToken(token: String, expiresAtMs: Long) {
+        val clean = token.trim()
+        if (clean.isBlank()) return
+        encryptAndPut(KEY_SPOTIFY_PERSONAL_TOKEN, clean)
+        prefs.edit().putLong(KEY_SPOTIFY_PERSONAL_EXPIRES, expiresAtMs).apply()
+    }
+
+    override fun getSpotifyClientToken(): String? = decrypt(KEY_SPOTIFY_CLIENT_TOKEN)
+
+    override fun getSpotifyClientTokenExpiresAt(): Long =
+        prefs.getLong(KEY_SPOTIFY_CLIENT_EXPIRES, 0L)
+
+    override fun saveSpotifyClientToken(token: String, expiresAtMs: Long) {
+        val clean = token.trim()
+        if (clean.isBlank()) return
+        encryptAndPut(KEY_SPOTIFY_CLIENT_TOKEN, clean)
+        prefs.edit().putLong(KEY_SPOTIFY_CLIENT_EXPIRES, expiresAtMs).apply()
+    }
+
+    override fun getOrCreateSpotifyDeviceId(): String {
+        val existing = prefs.getString(KEY_SPOTIFY_DEVICE_ID, null)
+        if (!existing.isNullOrBlank()) return existing
+        val created = UUID.randomUUID().toString().replace("-", "")
+        prefs.edit().putString(KEY_SPOTIFY_DEVICE_ID, created).apply()
+        return created
+    }
+
     private fun loadSessionState(): AccountSessionState {
         val ytmCookie = decrypt(KEY_YTM_COOKIE)
         val spotifyToken = decrypt(KEY_SPOTIFY_TOKEN)
+        val spotifySpDc = decrypt(KEY_SPOTIFY_SP_DC)
         return AccountSessionState(
             ytmSignedIn = SapisidHashUtil.hasAuthenticatedSession(ytmCookie),
             ytmAccountLabel = prefs.getString(KEY_YTM_LABEL, null),
             ytmLastSyncedAtMs = prefs.getLong(KEY_YTM_SYNCED_AT, 0L).takeIf { it > 0L },
+            spotifyConnected = !spotifySpDc.isNullOrBlank(),
             spotifyTokenConfigured = !spotifyToken.isNullOrBlank(),
             spotifyAccountLabel = prefs.getString(KEY_SPOTIFY_LABEL, null),
+            spotifyLastSyncedAtMs = prefs.getLong(KEY_SPOTIFY_SYNCED_AT, 0L).takeIf { it > 0L },
         )
     }
 
@@ -179,5 +260,12 @@ class SecureTokenVault @Inject constructor(
         private const val KEY_YTM_SYNCED_AT = "ytm_synced_at"
         private const val KEY_SPOTIFY_TOKEN = "spotify_token"
         private const val KEY_SPOTIFY_LABEL = "spotify_label"
+        private const val KEY_SPOTIFY_SP_DC = "spotify_sp_dc"
+        private const val KEY_SPOTIFY_PERSONAL_TOKEN = "spotify_personal_token"
+        private const val KEY_SPOTIFY_PERSONAL_EXPIRES = "spotify_personal_expires_at"
+        private const val KEY_SPOTIFY_CLIENT_TOKEN = "spotify_client_token"
+        private const val KEY_SPOTIFY_CLIENT_EXPIRES = "spotify_client_expires_at"
+        private const val KEY_SPOTIFY_DEVICE_ID = "spotify_device_id"
+        private const val KEY_SPOTIFY_SYNCED_AT = "spotify_synced_at"
     }
 }

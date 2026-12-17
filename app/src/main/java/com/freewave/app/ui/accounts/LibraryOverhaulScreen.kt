@@ -100,6 +100,8 @@ fun LibraryHubScreen(
     onOpenYtmLogin: () -> Unit,
     onSyncYtmLibrary: () -> Unit,
     onSignOutYtm: () -> Unit,
+    onOpenSpotifyLogin: () -> Unit = {},
+    onSignOutSpotify: () -> Unit = {},
     onOpenSpotifyImport: () -> Unit,
     onDismissSyncBanner: () -> Unit,
 ) {
@@ -619,19 +621,42 @@ fun LibraryHubScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Spotify Integration (\$0 / Key-Free)",
+                                    text = "Spotify Account (\$0 / Web Login)",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = "Paste public Spotify playlist/album/track links or import Exportify CSV & Spotify JSON files with fuzzy YTM matching.",
+                                    text = if (accountSession.spotifyConnected) {
+                                        "Connected (${accountSession.spotifyAccountLabel ?: "Spotify Account"}) • Encrypted sp_dc in Keystore"
+                                    } else {
+                                        "Sign in to Spotify to sync Liked Songs, Playlists, Artists & Search — zero API key required."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                                 )
                             }
                         }
-                        Button(onClick = onOpenSpotifyImport) {
-                            Text("Import from Spotify")
+                        if (accountSession.spotifyConnected) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = onOpenSpotifyLogin) {
+                                    Text("Re-authenticate")
+                                }
+                                OutlinedButton(onClick = onSignOutSpotify) {
+                                    Text("Disconnect")
+                                }
+                            }
+                            OutlinedButton(onClick = onOpenSpotifyImport) {
+                                Text("URL / CSV Import Utility")
+                            }
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = onOpenSpotifyLogin) {
+                                    Text("Connect Spotify Account")
+                                }
+                                OutlinedButton(onClick = onOpenSpotifyImport) {
+                                    Text("URL / CSV Import")
+                                }
+                            }
                         }
                     }
                 }

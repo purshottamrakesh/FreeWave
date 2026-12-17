@@ -10,6 +10,8 @@ import com.freewave.app.data.local.entity.TrackEntity
 import com.freewave.app.data.preferences.AccountSessionState
 import com.freewave.app.data.preferences.TokenCredentialStore
 import com.freewave.app.data.remote.spotify.MatchStatus
+import com.freewave.app.data.remote.spotify.SpotifyAuthOutcome
+import com.freewave.app.data.remote.spotify.SpotifyAuthRepository
 import com.freewave.app.data.remote.spotify.SpotifyCollection
 import com.freewave.app.data.remote.spotify.SpotifyImportService
 import com.freewave.app.data.remote.spotify.SpotifyMatchEntry
@@ -58,6 +60,9 @@ data class SpotifyImportUiState(
 
 data class AccountSyncUiState(
     val isSyncingYtm: Boolean = false,
+    val showSpotifyLoginDialog: Boolean = false,
+    val isVerifyingSpotifyAuth: Boolean = false,
+    val spotifyAuthErrorMessage: String? = null,
     val bannerMessage: String? = null,
     val errorMessage: String? = null,
 )
@@ -67,6 +72,7 @@ class AccountSyncViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val tokenStore: TokenCredentialStore,
     private val ytmRepository: YtmRepository,
+    private val spotifyAuthRepository: SpotifyAuthRepository,
     private val spotifyImportService: SpotifyImportService,
     private val libraryRepository: LibraryRepository,
     private val offlineDownloadRepository: OfflineDownloadRepository,
@@ -147,6 +153,78 @@ class AccountSyncViewModel @Inject constructor(
 
     fun clearSpotifyToken() {
         tokenStore.clearSpotifyAccessToken()
+    }
+
+    fun openSpotifyLoginDialog() {
+        _syncUiState.update {
+            it.copy(
+                showSpotifyLoginDialog = true,
+                isVerifyingSpotifyAuth = false,
+                spotifyAuthErrorMessage = null,
+            )
+        }
+    }
+
+    fun dismissSpotifyLoginDialog() {
+        _syncUiState.update {
+            it.copy(
+                showSpotifyLoginDialog = false,
+                isVerifyingSpotifyAuth = false,
+                spotifyAuthErrorMessage = null,
+            )
+        }
+    }
+
+    fun onSpotifySpDcCaptured(rawSpDc: String, label: String = "Spotify Account") {
+        if (_syncUiState.value.isVerifyingSpotifyAuth) return
+        viewModelScope.launch {
+            _syncUiState.update {
+                it.copy(
+                    isVerifyingSpotifyAuth = true,
+                    spotifyAuthErrorMessage = null,
+                )
+            }
+            when (val outcome = spotifyAuthRepository.connectWithSpDc(rawSpDc, label)) {
+                is SpotifyAuthOutcome.Connected -> {
+                    _syncUiState.update {
+                        it.copy(
+                            showSpotifyLoginDialog = false,
+                            isVerifyingSpotifyAuth = false,
+                            spotifyAuthErrorMessage = null,
+                            bannerMessage = "Spotify connected! Account session & Web Player token stored via Keystore.",
+                            errorMessage = null,
+                        )
+                    }
+                }
+                SpotifyAuthOutcome.SessionRejected -> {
+                    _syncUiState.update {
+                        it.copy(
+                            isVerifyingSpotifyAuth = false,
+                            spotifyAuthErrorMessage = "Spotify refused this session cookie. Sign in again or paste a fresh sp_dc cookie.",
+                        )
+                    }
+                }
+                is SpotifyAuthOutcome.NetworkOrHandshakeFailed -> {
+                    _syncUiState.update {
+                        it.copy(
+                            isVerifyingSpotifyAuth = false,
+                            spotifyAuthErrorMessage = outcome.reason,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun signOutSpotifyAccount() {
+        tokenStore.clearSpotifySession()
+        clearSpotifyWebViewSessionCookies()
+        _syncUiState.update {
+            it.copy(
+                bannerMessage = "Disconnected Spotify account.",
+                errorMessage = null,
+            )
+        }
     }
 
     fun clearSyncBanner() {
