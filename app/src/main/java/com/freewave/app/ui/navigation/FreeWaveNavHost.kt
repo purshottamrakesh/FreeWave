@@ -122,6 +122,8 @@ import com.freewave.app.playback.dsp.AudioDspUiState
 import com.freewave.app.playback.dsp.AudioSpectrumSnapshot
 import com.freewave.app.system.DevicePermissionsAndBatteryHelper
 import com.freewave.app.system.DeviceReadinessStatus
+import com.freewave.app.update.AppUpdateUiState
+import com.freewave.app.update.UpdatePhase
 import com.freewave.app.ui.accounts.AccountSyncUiState
 import com.freewave.app.ui.accounts.AccountSyncViewModel
 import com.freewave.app.ui.accounts.LibraryHubScreen
@@ -129,6 +131,7 @@ import com.freewave.app.ui.accounts.SpotifyImportSheetContent
 import com.freewave.app.ui.accounts.SpotifyImportUiState
 import com.freewave.app.ui.accounts.SpotifyLoginWebViewDialog
 import com.freewave.app.ui.accounts.YtmLoginWebViewDialog
+import com.freewave.app.ui.components.AppUpdateDialog
 import com.freewave.app.ui.components.PermissionsAndBatterySettingsCard
 import com.freewave.app.ui.components.SetupPermissionsSheetContent
 import com.freewave.app.ui.downloads.FloatingDownloadPill
@@ -187,6 +190,7 @@ private fun ytmDetailRoute(browseId: String, params: String? = null): String {
 @Composable
 fun FreeWaveShell(
     openDownloadsSignal: Int = 0,
+    openUpdateSignal: Int = 0,
     viewModel: PlaybackViewModel = hiltViewModel(),
     ytmViewModel: YtmBrowseViewModel = hiltViewModel(),
     accountViewModel: AccountSyncViewModel = hiltViewModel(),
@@ -196,6 +200,9 @@ fun FreeWaveShell(
     val spectrum by viewModel.spectrumState.collectAsStateWithLifecycle()
     val localTracks by viewModel.localTracks.collectAsStateWithLifecycle()
     val cacheStats by viewModel.cacheStats.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val backupStatusMessage by viewModel.backupStatusMessage.collectAsStateWithLifecycle()
+    val pendingInstallPermissionIntent by viewModel.pendingInstallPermissionIntent.collectAsStateWithLifecycle()
 
     val ytmHomeState by ytmViewModel.homeState.collectAsStateWithLifecycle()
     val ytmSearchState by ytmViewModel.searchState.collectAsStateWithLifecycle()
@@ -250,13 +257,38 @@ fun FreeWaveShell(
         }
     }
 
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.exportBackupToUri(uri)
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.importBackupFromUri(uri)
+        }
+    }
+
+    LaunchedEffect(pendingInstallPermissionIntent) {
+        val intentToLaunch = pendingInstallPermissionIntent ?: return@LaunchedEffect
+        runCatching { context.startActivity(intentToLaunch) }
+        viewModel.consumePendingInstallPermissionIntent()
+    }
+
     FreeWaveShellContent(
         openDownloadsSignal = openDownloadsSignal,
+        openUpdateSignal = openUpdateSignal,
         playbackState = playbackState,
         dspState = dspState,
         spectrum = spectrum,
         localTracks = localTracks,
         cacheStats = cacheStats,
+        updateState = updateState,
+        backupStatusMessage = backupStatusMessage,
         downloadsById = downloadsById,
         playlists = playlists,
         spotifyFollowedArtists = spotifyFollowedArtists,
@@ -349,6 +381,14 @@ fun FreeWaveShell(
         onSetOfflineOnly = viewModel::setOfflineOnly,
         onSetPrewarmWifiOnly = viewModel::setPrewarmWifiOnly,
         onDismissPermissionsOnboarding = { viewModel.setPermissionsOnboardingDismissed(true) },
+        onCheckForUpdates = { viewModel.checkForUpdates(force = true) },
+        onDownloadOrResumeUpdate = viewModel::startOrResumeUpdateDownload,
+        onPauseUpdateDownload = viewModel::pauseUpdateDownload,
+        onInstallUpdate = viewModel::installDownloadedUpdate,
+        onSetAutoUpdateCheck = viewModel::setAutoUpdateCheckEnabled,
+        onExportBackup = { exportBackupLauncher.launch("freewave_backup.json") },
+        onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/*", "*/*")) },
+        onDismissBackupStatus = viewModel::clearBackupStatus,
         onSelectEqPreset = viewModel::selectEqPreset,
         onUpdateEqBand = viewModel::updateEqBand,
         onUpdatePreAmp = viewModel::updatePreAmp,
@@ -370,11 +410,14 @@ fun FreeWaveShell(
 @Composable
 fun FreeWaveShellContent(
     openDownloadsSignal: Int = 0,
+    openUpdateSignal: Int = 0,
     playbackState: PlaybackUiState,
     dspState: AudioDspUiState = AudioDspUiState(),
     spectrum: AudioSpectrumSnapshot = AudioSpectrumSnapshot.SILENT,
     localTracks: List<TrackEntity>,
     cacheStats: CacheStats,
+    updateState: AppUpdateUiState = AppUpdateUiState(),
+    backupStatusMessage: String? = null,
     downloadsById: Map<String, OfflineDownloadEntry> = emptyMap(),
     playlists: List<PlaylistEntity> = emptyList(),
     spotifyFollowedArtists: List<SpotifyArtistEntity> = emptyList(),
@@ -461,6 +504,14 @@ fun FreeWaveShellContent(
     onSetOfflineOnly: (Boolean) -> Unit = {},
     onSetPrewarmWifiOnly: (Boolean) -> Unit = {},
     onDismissPermissionsOnboarding: () -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    onDownloadOrResumeUpdate: () -> Unit = {},
+    onPauseUpdateDownload: () -> Unit = {},
+    onInstallUpdate: () -> Unit = {},
+    onSetAutoUpdateCheck: (Boolean) -> Unit = {},
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {},
+    onDismissBackupStatus: () -> Unit = {},
     onSelectEqPreset: (String) -> Unit = {},
     onUpdateEqBand: (Int, Float) -> Unit = { _, _ -> },
     onUpdatePreAmp: (Float) -> Unit = {},
@@ -486,6 +537,7 @@ fun FreeWaveShellContent(
     var showSpotifySheet by remember { mutableStateOf(false) }
     var openDownloadsNonce by remember { mutableIntStateOf(0) }
     var showPermissionsManualSheet by remember { mutableStateOf(false) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
     val artworkById = remember(localTracks) { localTracks.associate { it.id to it.artworkUrl } }
 
     val context = LocalContext.current
@@ -583,6 +635,12 @@ fun FreeWaveShellContent(
         }
     }
 
+    LaunchedEffect(openUpdateSignal) {
+        if (openUpdateSignal > 0) {
+            showUpdateDialog = true
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
@@ -653,6 +711,8 @@ fun FreeWaveShellContent(
                         recentlyPlayed = recentlyPlayed,
                         activeSource = activeMusicSource,
                         spotifyConnected = accountSession.spotifyConnected,
+                        updateAvailable = updateState.hasAvailableUpdate,
+                        onUpdateBadgeClick = { showUpdateDialog = true },
                         onOpenPermissionsClick = if (!readinessStatus.allEssentialGranted) {
                             { showPermissionsManualSheet = true }
                         } else {
@@ -783,6 +843,8 @@ fun FreeWaveShellContent(
                         cacheStats = cacheStats,
                         dspState = dspState,
                         readinessStatus = readinessStatus,
+                        updateState = updateState,
+                        backupStatusMessage = backupStatusMessage,
                         hazeState = hazeState,
                         activeSource = activeMusicSource,
                         spotifyConnected = accountSession.spotifyConnected,
@@ -797,6 +859,15 @@ fun FreeWaveShellContent(
                         onRequestMediaAudio = requestMediaAudioPermission,
                         onOpenInstallUnknownApps = openUnknownAppSources,
                         onRequestBatteryUnrestricted = requestBatteryUnrestricted,
+                        onCheckForUpdates = {
+                            onCheckForUpdates()
+                            showUpdateDialog = true
+                        },
+                        onOpenUpdateDialog = { showUpdateDialog = true },
+                        onSetAutoUpdateCheck = onSetAutoUpdateCheck,
+                        onExportBackup = onExportBackup,
+                        onImportBackup = onImportBackup,
+                        onDismissBackupStatus = onDismissBackupStatus,
                         onOpenAudioDsp = { showEqSheet = true },
                     )
                 }
@@ -844,6 +915,17 @@ fun FreeWaveShellContent(
                 onOpenAudioDsp = { showEqSheet = true },
             )
         }
+    }
+
+    if (showUpdateDialog && updateState.availableRelease != null) {
+        AppUpdateDialog(
+            state = updateState,
+            hazeState = hazeState,
+            onDownloadOrResume = onDownloadOrResumeUpdate,
+            onPauseDownload = onPauseUpdateDownload,
+            onInstallNow = onInstallUpdate,
+            onDismiss = { showUpdateDialog = false },
+        )
     }
 
     if (showPermissionsManualSheet || shouldShowAutoPermissionsOnboarding) {
@@ -1132,6 +1214,8 @@ private fun SettingsCacheScreen(
     cacheStats: CacheStats,
     dspState: AudioDspUiState,
     readinessStatus: DeviceReadinessStatus,
+    updateState: AppUpdateUiState = AppUpdateUiState(),
+    backupStatusMessage: String? = null,
     hazeState: HazeState?,
     activeSource: DefaultMusicSource = DefaultMusicSource.YTM,
     spotifyConnected: Boolean = false,
@@ -1146,6 +1230,12 @@ private fun SettingsCacheScreen(
     onRequestMediaAudio: () -> Unit = {},
     onOpenInstallUnknownApps: () -> Unit = {},
     onRequestBatteryUnrestricted: () -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    onOpenUpdateDialog: () -> Unit = {},
+    onSetAutoUpdateCheck: (Boolean) -> Unit = {},
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {},
+    onDismissBackupStatus: () -> Unit = {},
     onOpenAudioDsp: () -> Unit,
 ) {
     LaunchedEffect(Unit) {
@@ -1291,6 +1381,99 @@ private fun SettingsCacheScreen(
             onOpenInstallUnknownApps = onOpenInstallUnknownApps,
             onRequestBatteryUnrestricted = onRequestBatteryUnrestricted,
         )
+        Spacer(modifier = Modifier.height(6.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .liquidGlass(hazeState = hazeState, cornerRadius = 20.dp, useRefraction = false)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "App Updates & Data Safeguard",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "Installed: v${updateState.currentVersionName}" +
+                    (updateState.availableRelease?.let { " • Update v${it.versionName} ready" }.orEmpty()),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f),
+            )
+            updateState.statusMessage?.let { msg ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            updateState.errorMessage?.let { err ->
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Daily Background Update Check",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = updateState.autoCheckEnabled,
+                    onCheckedChange = onSetAutoUpdateCheck,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = if (updateState.hasAvailableUpdate) onOpenUpdateDialog else onCheckForUpdates,
+                    enabled = updateState.phase != UpdatePhase.CHECKING,
+                ) {
+                    Text(
+                        when {
+                            updateState.phase == UpdatePhase.CHECKING -> "Checking..."
+                            updateState.hasAvailableUpdate -> "Update to v${updateState.availableRelease?.versionName}"
+                            else -> "Check for Updates"
+                        },
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "Portable Settings & Playlists Backup",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "All updates preserve your Room database, accounts, EQ presets, and Music/FreeWave files automatically. Export JSON backup anytime for extra safety.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+            )
+            backupStatusMessage?.let { bMsg ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = bMsg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onDismissBackupStatus) { Text("OK") }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onExportBackup) { Text("Export JSON") }
+                OutlinedButton(onClick = onImportBackup) { Text("Restore JSON") }
+            }
+        }
     }
 }
 

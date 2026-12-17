@@ -5,4 +5,6 @@
     <string name="download_channel_description">Background audio downloads for offline playback</string>
     <string name="download_action_cancel">Cancel</string>
     <string name="download_action_retry">Retry</string>
+    <string name="update_channel_name">App Updates</string>
+    <string name="update_channel_description">Notifications when a new FreeWave APK release is ready</string>
 </resources>

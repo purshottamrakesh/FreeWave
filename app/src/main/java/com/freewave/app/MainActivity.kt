@@ -13,6 +13,7 @@ import com.freewave.app.data.preferences.UserPreferences
 import com.freewave.app.playback.service.FreeWaveDownloadService
 import com.freewave.app.ui.navigation.FreeWaveShell
 import com.freewave.app.ui.theme.FreeWaveTheme
+import com.freewave.app.update.AppUpdateManager
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -23,6 +24,7 @@ class MainActivity : ComponentActivity() {
     lateinit var preferencesRepository: PreferencesRepository
 
     private var openDownloadsSignalState = mutableIntStateOf(0)
+    private var openUpdateSignalState = mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,7 +37,10 @@ class MainActivity : ComponentActivity() {
                 amoledDark = prefs.amoledDark,
                 dynamicColor = prefs.dynamicColor,
             ) {
-                FreeWaveShell(openDownloadsSignal = openDownloadsSignalState.intValue)
+                FreeWaveShell(
+                    openDownloadsSignal = openDownloadsSignalState.intValue,
+                    openUpdateSignal = openUpdateSignalState.intValue,
+                )
             }
         }
     }
@@ -50,6 +55,10 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(FreeWaveDownloadService.EXTRA_OPEN_DOWNLOADS_TAB, false) == true) {
             openDownloadsSignalState.intValue += 1
             intent.removeExtra(FreeWaveDownloadService.EXTRA_OPEN_DOWNLOADS_TAB)
+        }
+        if (intent?.getBooleanExtra(AppUpdateManager.EXTRA_OPEN_UPDATE_DIALOG, false) == true) {
+            openUpdateSignalState.intValue += 1
+            intent.removeExtra(AppUpdateManager.EXTRA_OPEN_UPDATE_DIALOG)
         }
     }
 }

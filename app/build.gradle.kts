@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -5,6 +7,17 @@ plugins {
     alias(libs.plugins.hilt)
     alias(libs.plugins.ksp)
 }
+
+val keystoreProps = Properties().apply {
+    val propsFile = rootProject.file("keystore.properties")
+    if (propsFile.exists()) {
+        propsFile.inputStream().use { load(it) }
+    }
+}
+
+fun signingProp(envName: String, propName: String): String? =
+    System.getenv(envName)?.takeIf { it.isNotBlank() }
+        ?: keystoreProps.getProperty(propName)?.takeIf { it.isNotBlank() }
 
 android {
     namespace = "com.freewave.app"
@@ -16,12 +29,35 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        buildConfigField("String", "GITHUB_OWNER", "\"purshottamrakesh\"")
+        buildConfigField("String", "GITHUB_REPO", "\"FreeWave\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        val storePath = signingProp("FREEWAVE_KEYSTORE_PATH", "storeFile")
+        val storePass = signingProp("FREEWAVE_KEYSTORE_PASSWORD", "storePassword")
+        val keyAliasVal = signingProp("FREEWAVE_KEY_ALIAS", "keyAlias")
+        val keyPass = signingProp("FREEWAVE_KEY_PASSWORD", "keyPassword")
+        if (storePath != null && storePass != null && keyAliasVal != null && keyPass != null) {
+            val resolvedFile = file(storePath)
+            if (resolvedFile.exists()) {
+                create("release") {
+                    storeFile = resolvedFile
+                    storePassword = storePass
+                    keyAlias = keyAliasVal
+                    keyPassword = keyPass
+                    enableV2Signing = true
+                    enableV3Signing = true
+                }
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -88,6 +124,7 @@ dependencies {
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.work.runtime.ktx)
 
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.okhttp)

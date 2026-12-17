@@ -51,6 +51,8 @@ data class UserPreferences(
     val maxStreamCacheMb: Int = 1024,
     val prewarmWifiOnly: Boolean = false,
     val permissionsOnboardingDismissed: Boolean = false,
+    val lastUpdateCheckAtMs: Long = 0L,
+    val autoUpdateCheckEnabled: Boolean = true,
 )
 
 @Singleton
@@ -71,6 +73,8 @@ class PreferencesRepository @Inject constructor(
         val MAX_STREAM_CACHE_MB = intPreferencesKey("max_stream_cache_mb")
         val PREWARM_WIFI_ONLY = booleanPreferencesKey("prewarm_wifi_only")
         val PERMISSIONS_ONBOARDING_DISMISSED = booleanPreferencesKey("permissions_onboarding_dismissed")
+        val LAST_UPDATE_CHECK_AT_MS = androidx.datastore.preferences.core.longPreferencesKey("last_update_check_at_ms")
+        val AUTO_UPDATE_CHECK_ENABLED = booleanPreferencesKey("auto_update_check_enabled")
     }
 
     val preferences: Flow<UserPreferences> = dataStore.data
@@ -100,6 +104,8 @@ class PreferencesRepository @Inject constructor(
                 maxStreamCacheMb = (prefs[Keys.MAX_STREAM_CACHE_MB] ?: 1024).coerceIn(128, 8192),
                 prewarmWifiOnly = prefs[Keys.PREWARM_WIFI_ONLY] ?: false,
                 permissionsOnboardingDismissed = prefs[Keys.PERMISSIONS_ONBOARDING_DISMISSED] ?: false,
+                lastUpdateCheckAtMs = prefs[Keys.LAST_UPDATE_CHECK_AT_MS] ?: 0L,
+                autoUpdateCheckEnabled = prefs[Keys.AUTO_UPDATE_CHECK_ENABLED] ?: true,
             )
         }
 
@@ -152,5 +158,13 @@ class PreferencesRepository @Inject constructor(
 
     suspend fun setPermissionsOnboardingDismissed(dismissed: Boolean) {
         dataStore.edit { it[Keys.PERMISSIONS_ONBOARDING_DISMISSED] = dismissed }
+    }
+
+    suspend fun setLastUpdateCheckAtMs(timestampMs: Long) {
+        dataStore.edit { it[Keys.LAST_UPDATE_CHECK_AT_MS] = timestampMs }
+    }
+
+    suspend fun setAutoUpdateCheckEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_UPDATE_CHECK_ENABLED] = enabled }
     }
 }

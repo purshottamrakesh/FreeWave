@@ -25,7 +25,7 @@
 
 ## ✨ Highlights & Planned Architecture
 
-> **Development Status:** FreeWave is actively being built in **19 modular, verified chunks** (`<= 30 min` each). **Chunks 1–12** are complete and verified (`80/80` JVM unit tests passing across 20 suites; Chunks 1–6 live-verified on physical Android 16 hardware). **Chunks 13–19** remain, starting with the Resumable Zero-Data-Loss In-App Auto-Updater.
+> **Development Status:** FreeWave is actively being built in **19 modular, verified chunks** (`<= 30 min` each). **Chunks 1–13** are complete and verified (`85/85` JVM unit tests passing across 21 suites; Chunks 1–6 live-verified on physical Android 16 hardware). **Chunks 14–19** remain, starting with App & GitHub Security Hardening + Live USB Verification #1.
 
 | Domain | Architecture & Capabilities | Status |
 | :--- | :--- | :---: |
@@ -35,7 +35,7 @@
 | **On-Device Audio DSP** | Custom **Mid-Side Stereo Widener + Binaural Crossfeed + 12-Band PCM Spectrum** `SpatialAudioProcessor`, **15-band EQ** (`25 Hz – 16 kHz`) + 3-band MBC + Limiter via `DynamicsProcessing`, `AutoEqParser`, Skip Silence, Crossfade, ReplayGain/LUFS, `SpatializerHelper` & interactive `AudioDspSheet` | ✅ Done *(Chunk 4)* |
 | **Hybrid YouTube Music** | Ktor `InnerTubeClient` + `NewPipeExtractor v0.27.0`, concurrent `OkHttpStreamUrlProber` (`1 MiB` cliff probe in 1 RTT), hedged parallel client racing, `300ms` fast-start `DefaultLoadControl`, hot HTTP 403 `ChunkedRangeDataSource` failover, `QueuePreWarmer` (Wi-Fi + 5G / Data Saver toggle) & `UnplayableTrackHealer` | ✅ Done *(Chunks 5 & 10)* |
 | **Account & Playlist Sync** | Keystore-encrypted YTM cookie sync (`SAPISIDHASH`, `YtmLoginWebViewDialog`), **$0 Spotify Web Auth & Direct Catalog** (Liked Songs, Playlists, Followed Artists, Saved Albums & Search) & **Default Source Switcher (`YTM | Spotify`)** with silent cached `spotify://` audio mapping | ✅ Done *(Chunks 6–9)* |
-| **Offline Downloads & Network Resilience** | Always-highest-bitrate offline downloads (`DownloadManager`, 4 workers), live EMA speed/MB circular progress rings, draggable `FloatingDownloadPill`, rich `Cancel`/`Retry` notifications, lossless `.ogg` `MediaStore` export to `Music/FreeWave`, and seamless Wi-Fi ↔ 5G switch recovery | ✅ Done *(Chunks 6 & 11)* |
+| **Offline Downloads & Network Resilience** | Always-highest-bitrate offline downloads (`DownloadManager`, 4 workers), live EMA speed/MB circular progress rings, draggable `FloatingDownloadPill`, rich `Cancel`/`Retry` notifications, lossless `.ogg` `MediaStore` export to `Music/FreeWave`, `ResumableApkDownloader` (`Range` resume + SHA-256 + `PackageInstaller`) & `SettingsBackupManager` JSON backup | ✅ Done *(Chunks 6, 11 & 13)* |
 | **Rich Media Now Playing** | Offline-cached synced `.lrc` lyrics (`LRCLIB`), dynamic `Palette` gradients, AGSL `RuntimeShader` refraction, optional Spotify Canvas motion, seamless Audio ↔ Music Video switching & Pre-Release Security Gate | ⏳ Planned *(Chunks 15–17)* |
 | **Local Library & Release** | `MediaStore` local FLAC/MP3/AAC/OGG auto-scanner, Glassmorphic Home Widget, Android Auto browse tree, `.freewave-backup` Export/Import & Release automation | ⏳ Planned *(Chunks 18–19)* |
 
@@ -57,7 +57,7 @@ Detailed technical specifications for every phase live in [docs/IMPLEMENTATION_P
 - [x] **Chunk 10:** `<= 2s` Playback Latency, Pre-Warming & `UNPLAYABLE` Auto-Healing *(71/71 JVM unit tests + `assembleDebug` passing)*
 - [x] **Chunk 11:** Live Circular Download Rings, MB/Speed Counters, Floating Pill & Rich Notification Bar *(75/75 JVM unit tests + `assembleDebug` passing)*
 - [x] **Chunk 12:** Clean Liquid Glass Home Studio, Permissions Onboarding, Battery/AVRCP Guard & Adaptive App Icon *(80/80 JVM unit tests + `assembleDebug` passing)*
-- [ ] **Chunk 13:** Resumable Zero-Data-Loss In-App Auto-Updater & Consistent Release Signing *(~25–30 min)*
+- [x] **Chunk 13:** Resumable Zero-Data-Loss In-App Auto-Updater & Consistent Release Signing *(85/85 JVM unit tests + `assembleDebug` passing)*
 - [ ] **Chunk 14:** App & GitHub Security Hardening + Live USB Verification #1 *(~20–25 min + ~25–35 min USB check)*
 - [ ] **Chunk 15:** Synced Offline Lyrics (`LRCLIB` + Room `.lrc` Cache & Auto-Scroll) *(~20–25 min)*
 - [ ] **Chunk 16:** AGSL Liquid Glass Now Playing, Optional Spotify Canvas & Music Video Toggle *(~25–30 min)*

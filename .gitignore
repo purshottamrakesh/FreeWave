@@ -2,6 +2,7 @@
 .gradle
 .kotlin/
 /local.properties
+/keystore.properties
 /.idea
 .DS_Store
 /build
@@ -16,6 +17,8 @@
 *.class
 *.jks
 *.keystore
+*.p12
+*.pem
 !gradle/wrapper/gradle-wrapper.jar
 
 # Local workspace session handoff notes
