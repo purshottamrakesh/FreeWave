@@ -13,6 +13,7 @@ import com.freewave.app.data.local.FreeWaveDatabase
 import com.freewave.app.data.local.dao.EqPresetDao
 import com.freewave.app.data.local.dao.HistoryDao
 import com.freewave.app.data.local.dao.PlaylistDao
+import com.freewave.app.data.local.dao.SpotifyCatalogDao
 import com.freewave.app.data.local.dao.TrackDao
 import dagger.Module
 import dagger.Provides
@@ -41,6 +42,7 @@ object DatabaseModule {
             FreeWaveDatabase::class.java,
             "freewave.db",
         )
+            .addMigrations(FreeWaveDatabase.MIGRATION_1_2)
             .addCallback(
                 object : RoomDatabase.Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
@@ -65,6 +67,9 @@ object DatabaseModule {
 
     @Provides
     fun provideHistoryDao(database: FreeWaveDatabase): HistoryDao = database.historyDao()
+
+    @Provides
+    fun provideSpotifyCatalogDao(database: FreeWaveDatabase): SpotifyCatalogDao = database.spotifyCatalogDao()
 
     @Provides
     @Singleton

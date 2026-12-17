@@ -27,6 +27,13 @@ fun TrackEntity.toPlaybackTrack(): PlaybackTrack {
     val resolvedUri = when (source) {
         TrackSource.LOCAL -> localUri ?: ""
         TrackSource.YTM -> "ytm://${ytmVideoId ?: id.removePrefix("ytm:")}"
+        TrackSource.SPOTIFY -> {
+            if (!ytmVideoId.isNullOrBlank()) {
+                "ytm://$ytmVideoId"
+            } else {
+                "spotify://${spotifyId ?: id.removePrefix("spotify:")}"
+            }
+        }
     }
     return PlaybackTrack(
         id = id,

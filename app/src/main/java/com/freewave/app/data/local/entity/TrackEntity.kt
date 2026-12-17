@@ -8,6 +8,7 @@ import androidx.room.PrimaryKey
     tableName = "tracks",
     indices = [
         Index(value = ["ytmVideoId"]),
+        Index(value = ["spotifyId"]),
         Index(value = ["source"]),
         Index(value = ["isLiked"]),
     ],
@@ -18,6 +19,7 @@ data class TrackEntity(
     val ytmVideoId: String? = null,
     val localUri: String? = null,
     val spotifyId: String? = null,
+    val previewUrl: String? = null,
     val title: String,
     val artist: String,
     val album: String? = null,

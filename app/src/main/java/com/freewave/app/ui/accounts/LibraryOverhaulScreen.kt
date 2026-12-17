@@ -101,6 +101,7 @@ fun LibraryHubScreen(
     onSyncYtmLibrary: () -> Unit,
     onSignOutYtm: () -> Unit,
     onOpenSpotifyLogin: () -> Unit = {},
+    onSyncSpotifyLibrary: () -> Unit = {},
     onSignOutSpotify: () -> Unit = {},
     onOpenSpotifyImport: () -> Unit,
     onDismissSyncBanner: () -> Unit,
@@ -638,15 +639,29 @@ fun LibraryHubScreen(
                         }
                         if (accountSession.spotifyConnected) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = onOpenSpotifyLogin) {
-                                    Text("Re-authenticate")
+                                Button(
+                                    onClick = onSyncSpotifyLibrary,
+                                    enabled = !syncUiState.isSyncingSpotify,
+                                ) {
+                                    if (syncUiState.isSyncingSpotify) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (syncUiState.isSyncingSpotify) "Syncing..." else "Sync Library")
                                 }
                                 OutlinedButton(onClick = onSignOutSpotify) {
                                     Text("Disconnect")
                                 }
                             }
-                            OutlinedButton(onClick = onOpenSpotifyImport) {
-                                Text("URL / CSV Import Utility")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = onOpenSpotifyLogin) {
+                                    Text("Re-authenticate")
+                                }
+                                OutlinedButton(onClick = onOpenSpotifyImport) {
+                                    Text("URL / CSV Utility")
+                                }
                             }
                         } else {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -742,5 +757,6 @@ private fun PlaylistTrackEntityRow(
 private fun playlistSourceBadge(source: PlaylistSource): String = when (source) {
     PlaylistSource.YTM -> "YouTube Music"
     PlaylistSource.SPOTIFY_IMPORT -> "Spotify Import"
+    PlaylistSource.SPOTIFY -> "Spotify"
     PlaylistSource.LOCAL -> "Local Playlist"
 }

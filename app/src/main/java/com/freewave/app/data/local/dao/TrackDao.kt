@@ -18,11 +18,20 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): TrackEntity?
 
+    @Query("SELECT * FROM tracks WHERE spotifyId = :spotifyId LIMIT 1")
+    suspend fun getBySpotifyId(spotifyId: String): TrackEntity?
+
     @Query("SELECT * FROM tracks WHERE id = :id LIMIT 1")
     fun observeById(id: String): Flow<TrackEntity?>
 
     @Query("SELECT * FROM tracks WHERE isLiked = 1 ORDER BY addedAt DESC")
     fun observeLiked(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks WHERE source = :source AND isLiked = 1 ORDER BY addedAt DESC")
+    fun observeLikedBySource(source: TrackSource): Flow<List<TrackEntity>>
+
+    @Query("UPDATE tracks SET ytmVideoId = :ytmVideoId WHERE id = :id")
+    suspend fun updateYtmVideoId(id: String, ytmVideoId: String)
 
     @Query("SELECT * FROM tracks WHERE source = :source ORDER BY addedAt DESC")
     fun observeBySource(source: TrackSource): Flow<List<TrackEntity>>

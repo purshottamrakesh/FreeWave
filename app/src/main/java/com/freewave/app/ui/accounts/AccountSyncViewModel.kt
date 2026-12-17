@@ -6,6 +6,8 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.freewave.app.data.local.entity.PlaylistEntity
+import com.freewave.app.data.local.entity.SpotifyAlbumEntity
+import com.freewave.app.data.local.entity.SpotifyArtistEntity
 import com.freewave.app.data.local.entity.TrackEntity
 import com.freewave.app.data.preferences.AccountSessionState
 import com.freewave.app.data.preferences.TokenCredentialStore
@@ -14,6 +16,7 @@ import com.freewave.app.data.remote.spotify.SpotifyAuthOutcome
 import com.freewave.app.data.remote.spotify.SpotifyAuthRepository
 import com.freewave.app.data.remote.spotify.SpotifyCollection
 import com.freewave.app.data.remote.spotify.SpotifyImportService
+import com.freewave.app.data.remote.spotify.SpotifyLibraryRepository
 import com.freewave.app.data.remote.spotify.SpotifyMatchEntry
 import com.freewave.app.data.remote.ytm.YtmRepository
 import com.freewave.app.data.remote.ytm.YtmTrackItem
@@ -60,6 +63,7 @@ data class SpotifyImportUiState(
 
 data class AccountSyncUiState(
     val isSyncingYtm: Boolean = false,
+    val isSyncingSpotify: Boolean = false,
     val showSpotifyLoginDialog: Boolean = false,
     val isVerifyingSpotifyAuth: Boolean = false,
     val spotifyAuthErrorMessage: String? = null,
@@ -73,6 +77,7 @@ class AccountSyncViewModel @Inject constructor(
     private val tokenStore: TokenCredentialStore,
     private val ytmRepository: YtmRepository,
     private val spotifyAuthRepository: SpotifyAuthRepository,
+    private val spotifyLibraryRepository: SpotifyLibraryRepository,
     private val spotifyImportService: SpotifyImportService,
     private val libraryRepository: LibraryRepository,
     private val offlineDownloadRepository: OfflineDownloadRepository,
@@ -83,6 +88,14 @@ class AccountSyncViewModel @Inject constructor(
 
     val playlists: StateFlow<List<PlaylistEntity>> = libraryRepository
         .observePlaylists()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val spotifyFollowedArtists: StateFlow<List<SpotifyArtistEntity>> = spotifyLibraryRepository
+        .observeFollowedArtists()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val spotifySavedAlbums: StateFlow<List<SpotifyAlbumEntity>> = spotifyLibraryRepository
+        .observeSavedAlbums()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val downloadsById: StateFlow<Map<String, OfflineDownloadEntry>> =
@@ -191,10 +204,11 @@ class AccountSyncViewModel @Inject constructor(
                             showSpotifyLoginDialog = false,
                             isVerifyingSpotifyAuth = false,
                             spotifyAuthErrorMessage = null,
-                            bannerMessage = "Spotify connected! Account session & Web Player token stored via Keystore.",
+                            bannerMessage = "Spotify connected! Syncing Liked Songs, Playlists, Artists & Albums...",
                             errorMessage = null,
                         )
                     }
+                    syncSpotifyLibrary()
                 }
                 SpotifyAuthOutcome.SessionRejected -> {
                     _syncUiState.update {
@@ -212,6 +226,31 @@ class AccountSyncViewModel @Inject constructor(
                         )
                     }
                 }
+            }
+        }
+    }
+
+    fun syncSpotifyLibrary() {
+        if (_syncUiState.value.isSyncingSpotify) return
+        viewModelScope.launch {
+            _syncUiState.update { it.copy(isSyncingSpotify = true, errorMessage = null) }
+            val result = spotifyLibraryRepository.syncFullSpotifyLibrary()
+            _syncUiState.update { current ->
+                result.fold(
+                    onSuccess = { summary ->
+                        current.copy(
+                            isSyncingSpotify = false,
+                            bannerMessage = "Synced ${summary.likedTrackCount} Liked Songs, ${summary.syncedPlaylistCount} playlists, ${summary.followedArtistCount} artists, and ${summary.savedAlbumCount} albums.",
+                            errorMessage = null,
+                        )
+                    },
+                    onFailure = { err ->
+                        current.copy(
+                            isSyncingSpotify = false,
+                            errorMessage = err.message ?: "Unable to sync Spotify library",
+                        )
+                    },
+                )
             }
         }
     }

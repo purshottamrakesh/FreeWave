@@ -3,12 +3,14 @@ package com.freewave.app.data.local.entity
 enum class TrackSource {
     YTM,
     LOCAL,
+    SPOTIFY,
 }
 
 enum class PlaylistSource {
     LOCAL,
     YTM,
     SPOTIFY_IMPORT,
+    SPOTIFY,
 }
 
 enum class SpatialProfile {
